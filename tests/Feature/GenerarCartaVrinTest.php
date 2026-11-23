@@ -12,6 +12,7 @@ use App\Models\Rol;
 use App\Models\Usuario;
 use App\Services\ConvertidorPdfService;
 use App\Services\PlantillaProcessor;
+use App\Services\TokenParserService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -74,6 +75,8 @@ class GenerarCartaVrinTest extends TestCase
             'expediente_id' => 1, 'numero' => 67, 'anio' => 2026,
             'ciudad' => 'Abancay', 'estado' => 'EMITIDA',
             'asunto' => 'Solicito financiamiento para publicación de artículo',
+            'carta_calidad' => 'CARTA N° 015-2026-CALIDAD',
+            'registro_mp_calidad' => 'REG-CAL-2026',
         ]);
         $this->assertSame('2026-10-05', CartaVrin::findOrFail(1)->fecha->format('Y-m-d'));
         $this->assertSame('2026-10-02', ExpedienteArticulo::findOrFail(1)->fecha_aceptacion->format('Y-m-d'));
@@ -91,6 +94,8 @@ class GenerarCartaVrinTest extends TestCase
         $this->assertSame('1392-2026', $documento->datos['REGISTRO_MESA_PARTES']);
         $this->assertSame('del', $documento->datos['GENERO']);
         $this->assertSame('Solicito financiamiento para publicación de artículo', $documento->datos['ASUNTO_CARTA']);
+        $this->assertSame('CARTA N° 015-2026-CALIDAD', $documento->datos['CARTA_CALIDAD']);
+        $this->assertSame('REG-CAL-2026', $documento->datos['REGISTRO_MESA_PARTES_CALIDAD']);
         $this->assertSame('2 de octubre del 2026', $documento->datos['FECHA_ACEPTACION']);
         $ruta = storage_path('app/'.$documento->docx_path);
         $this->assertFileExists($ruta);
@@ -128,6 +133,109 @@ class GenerarCartaVrinTest extends TestCase
         $documento = DocumentoGenerado::findOrFail($respuesta->json('documento_generado.id'));
         $this->assertSame('REG-456-2026', $documento->datos['REGISTRO_MESA_PARTES']);
         $this->assertSame('3 de octubre del 2026', $documento->datos['FECHA_ACEPTACION']);
+    }
+
+    public function test_editar_expediente_validado_requiere_nueva_revision_de_calidad(): void
+    {
+        DB::table('expedientes')->where('id', 1)->update(['estado' => 'VALIDADO_CALIDAD']);
+        DB::table('validaciones_calidad')->insert([
+            'expediente_id' => 1, 'resultado' => 'CUMPLE', 'checklist' => '{}',
+        ]);
+
+        $datos = [
+            'carta_docente_numero' => '017-2026',
+            'carta_docente_registro_numero' => '1392-2026',
+            'carta_docente_registro_fecha' => '2026-10-03',
+            'carta_docente_fecha' => '2026-10-01',
+            'docente_id' => 1,
+            'facultad_id' => 1,
+            'titulo' => 'Artículo corregido',
+            'revista' => 'Revista de prueba',
+            'base_indexadora' => 'Scopus',
+            'cuartil' => 'Q1',
+            'monto_solicitado' => 1500,
+            'documentos_completos' => true,
+        ];
+
+        $this->putJson('/api/expedientes/1', $datos)
+            ->assertOk()
+            ->assertJsonPath('data.estado', 'EN_REVISION_CALIDAD');
+        $this->assertDatabaseHas('expediente_articulos', ['expediente_id' => 1, 'titulo' => 'Artículo corregido']);
+        $this->assertDatabaseCount('validaciones_calidad', 0);
+    }
+
+    public function test_guardar_sin_cambios_conserva_la_validacion_de_calidad(): void
+    {
+        DB::table('expedientes')->where('id', 1)->update([
+            'estado' => 'VALIDADO_CALIDAD',
+            'carta_docente_registro_numero' => '1392-2026',
+            'carta_docente_registro_fecha' => '2026-10-03',
+        ]);
+        DB::table('validaciones_calidad')->insert([
+            'expediente_id' => 1, 'resultado' => 'CUMPLE', 'checklist' => '{}',
+        ]);
+
+        $this->putJson('/api/expedientes/1', [
+            'carta_docente_numero' => '017-2026',
+            'carta_docente_registro_numero' => '1392-2026',
+            'carta_docente_registro_fecha' => '2026-10-03',
+            'carta_docente_fecha' => '2026-10-01',
+            'docente_id' => 1,
+            'facultad_id' => 1,
+            'titulo' => 'Artículo de prueba',
+            'revista' => 'Revista de prueba',
+            'base_indexadora' => 'Scopus',
+            'cuartil' => 'Q1',
+            'monto_solicitado' => 1500,
+            'documentos_completos' => true,
+        ])->assertOk()->assertJsonPath('data.estado', 'VALIDADO_CALIDAD');
+
+        $this->assertDatabaseCount('validaciones_calidad', 1);
+    }
+
+    public function test_la_plantilla_opp_v2_reemplaza_todas_las_referencias_en_la_vista_previa(): void
+    {
+        $ruta = storage_path('app/plantillas/carta-opp-v2.docx');
+        File::copy(resource_path('plantillas/plantilla_carta_opp_v2.docx'), $ruta);
+        $tokens = app(TokenParserService::class)->extraer($ruta);
+        $this->assertCount(19, $tokens);
+        $this->assertContains('ANIO', $tokens);
+        $this->assertNotContains('ASUNTO_CARTA', $tokens);
+        $this->assertNotContains('REGLAMENTO_BASE', $tokens);
+        DB::table('plantillas')->where('id', 1)->update([
+            'archivo_path' => 'plantillas/carta-opp-v2.docx',
+            'tokens' => json_encode($tokens),
+        ]);
+
+        $sinCalidad = $this->datosCarta();
+        unset($sinCalidad['carta_calidad'], $sinCalidad['registro_mp_calidad']);
+        $this->postJson('/api/expedientes/1/carta-vrin/preview', $sinCalidad)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['carta_calidad', 'registro_mp_calidad', 'carta_docente_registro_fecha']);
+
+        $datos = $this->datosCarta();
+        $datos['anio'] = 2027;
+        $datos['fecha'] = '2027-02-01';
+        $datos['carta_docente_registro_fecha'] = '2026-10-03';
+        $fechaIncoherente = [...$datos, 'carta_docente_registro_fecha' => '2025-10-03'];
+        $this->postJson('/api/expedientes/1/carta-vrin/preview', $fechaIncoherente)
+            ->assertStatus(409);
+        $respuesta = $this->postJson('/api/expedientes/1/carta-vrin/preview', $datos)->assertOk();
+        $xml = $this->textoDocumentoWord($respuesta->getContent());
+
+        $this->assertStringContainsString('CARTA N° 015-2026-CALIDAD', $xml);
+        $this->assertStringContainsString('REG-CAL-2026', $xml);
+        $this->assertStringContainsString('Escuela de prueba', $xml);
+        $this->assertStringContainsString('Resolución N.º 411-2026-R-UNAMBA', $xml);
+        $this->assertStringContainsString('067-2027', $xml);
+        $this->assertStringContainsString('1392-2026', $xml);
+        $this->assertStringNotContainsString('1392-2026-2026', $xml);
+        $this->assertStringNotContainsString('&lt;&lt;', $xml);
+
+        $generada = $this->postJson('/api/expedientes/1/carta-vrin', $datos)->assertCreated();
+        $documento = DocumentoGenerado::findOrFail($generada->json('documento_generado.id'));
+        $this->assertSame('2026', $documento->datos['ANIO']);
+        $this->assertSame('1392', $documento->datos['REGISTRO_MESA_PARTES']);
     }
 
     public function test_la_carta_usa_de_la_para_una_docente_y_lo_muestra_en_la_vista_previa(): void
@@ -454,6 +562,7 @@ class GenerarCartaVrinTest extends TestCase
         return [
             'numero' => $numero, 'anio' => 2026, 'fecha' => '2026-10-05',
             'ciudad' => 'Abancay', 'registro_mp_numero' => '1392-2026',
+            'carta_calidad' => 'CARTA N° 015-2026-CALIDAD', 'registro_mp_calidad' => 'REG-CAL-2026',
             'asunto' => 'Solicito financiamiento para publicación de artículo', 'fecha_aceptacion' => '2026-10-02',
         ];
     }
@@ -536,9 +645,11 @@ class GenerarCartaVrinTest extends TestCase
     private function crearDatos(): void
     {
         DB::table('docentes')->insert([
-            'id' => 1, 'nombres' => 'Docente', 'apellido_paterno' => 'Prueba', 'apellido_materno' => 'Ejemplo', 'genero' => 'MASCULINO',
+            'id' => 1, 'nombres' => 'Docente', 'apellido_paterno' => 'Prueba', 'apellido_materno' => 'Ejemplo',
+            'genero' => 'MASCULINO', 'grado' => 'Dr.', 'escuela_id' => 1,
         ]);
-        DB::table('escuelas')->insert(['id' => 1, 'nombre' => 'Escuela de prueba']);
+        DB::table('facultades')->insert(['id' => 1, 'nombre' => 'Facultad de prueba']);
+        DB::table('escuelas')->insert(['id' => 1, 'nombre' => 'Escuela de prueba', 'facultad_id' => 1]);
         foreach ([1, 2] as $id) {
             DB::table('expedientes')->insert([
                 'id' => $id, 'docente_id' => 1, 'escuela_id' => 1, 'grado' => 'Dr.',
@@ -569,11 +680,13 @@ class GenerarCartaVrinTest extends TestCase
     {
         DB::unprepared(<<<'SQL'
             CREATE TABLE docentes (
-                id INTEGER PRIMARY KEY, nombres TEXT, apellido_paterno TEXT, apellido_materno TEXT, genero TEXT, deleted_at TEXT
+                id INTEGER PRIMARY KEY, nombres TEXT, apellido_paterno TEXT, apellido_materno TEXT,
+                genero TEXT, grado TEXT, tipo_contrato TEXT, escuela_id INTEGER, deleted_at TEXT
             );
-            CREATE TABLE escuelas (id INTEGER PRIMARY KEY, nombre TEXT);
+            CREATE TABLE facultades (id INTEGER PRIMARY KEY, nombre TEXT);
+            CREATE TABLE escuelas (id INTEGER PRIMARY KEY, nombre TEXT, facultad_id INTEGER);
             CREATE TABLE expedientes (
-                id INTEGER PRIMARY KEY, docente_id INTEGER, escuela_id INTEGER, grado TEXT,
+                id INTEGER PRIMARY KEY, docente_id INTEGER, escuela_id INTEGER, grado TEXT, tipo_contrato TEXT,
                 carta_docente_numero TEXT, carta_docente_registro_numero TEXT, carta_docente_registro_fecha TEXT,
                 carta_docente_fecha TEXT, registro_mp_numero TEXT,
                 estado TEXT, etapa_actual INTEGER, documentos_completos INTEGER, resolucion_borrador TEXT,
@@ -581,11 +694,16 @@ class GenerarCartaVrinTest extends TestCase
             );
             CREATE TABLE expediente_articulos (
                 expediente_id INTEGER PRIMARY KEY, titulo TEXT, revista TEXT,
-                base_indexadora TEXT, cuartil TEXT, monto_solicitado NUMERIC, fecha_aceptacion TEXT, updated_at TEXT
+                base_indexadora TEXT, cuartil TEXT, monto_solicitado NUMERIC, doi TEXT, fecha_aceptacion TEXT, updated_at TEXT
+            );
+            CREATE TABLE validaciones_calidad (
+                expediente_id INTEGER PRIMARY KEY, resultado TEXT, checklist TEXT,
+                observacion TEXT, validado_por INTEGER, validado_at TEXT
             );
             CREATE TABLE cartas_vrin (
                 expediente_id INTEGER PRIMARY KEY, numero INTEGER, anio INTEGER, fecha TEXT,
-                ciudad TEXT, asunto TEXT, estado TEXT, emitida_por INTEGER, created_at TEXT, updated_at TEXT,
+                ciudad TEXT, asunto TEXT, carta_calidad TEXT, registro_mp_calidad TEXT,
+                estado TEXT, emitida_por INTEGER, created_at TEXT, updated_at TEXT,
                 UNIQUE (anio, numero)
             );
             CREATE TABLE respuestas_opp (

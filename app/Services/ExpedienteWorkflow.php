@@ -432,6 +432,8 @@ class ExpedienteWorkflow
             'fecha' => $fecha->format('Y-m-d'),
             'ciudad' => $ciudad,
             'asunto' => $payload['asunto'] ?? null,
+            'carta_calidad' => $payload['carta_calidad'] ?? null,
+            'registro_mp_calidad' => $payload['registro_mp_calidad'] ?? null,
             'estado' => 'EMITIDA',
             'emitida_por' => $actor->id,
         ];
@@ -464,12 +466,15 @@ class ExpedienteWorkflow
             'CIUDAD' => $ciudad,
             'FECHA_CARTA_VRIN' => $this->fechaLarga($fecha),
             'NUMERO_CARTA_VRIN' => $numeroFormateado,
+            'ANIO' => $expediente->carta_docente_registro_fecha?->format('Y'),
             'REGISTRO_MESA_PARTES' => $expediente->carta_docente_registro_numero
                 ?? $payload['carta_docente_registro_numero']
                 ?? $payload['registro_mp_numero']
                 ?? $expediente->registro_mp_numero
                 ?? '—',
             'ASUNTO_CARTA' => $payload['asunto'] ?? null,
+            'CARTA_CALIDAD' => $payload['carta_calidad'] ?? '—',
+            'REGISTRO_MESA_PARTES_CALIDAD' => $payload['registro_mp_calidad'] ?? '—',
             'FECHA_ACEPTACION' => $fechaAceptacion ? $this->fechaLarga(Carbon::parse($fechaAceptacion)) : null,
         ], $actor);
 

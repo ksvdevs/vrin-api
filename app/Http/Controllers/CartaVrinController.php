@@ -69,16 +69,22 @@ class CartaVrinController extends Controller
             ?? $datos['carta_docente_registro_fecha']
             ?? $datos['fecha_aceptacion']
             ?? $expediente->articulo?->fecha_aceptacion;
+        $fechaRegistroDocente = $expediente->carta_docente_registro_fecha
+            ?? $datos['carta_docente_registro_fecha']
+            ?? null;
         $mapa = [
             'CIUDAD' => $datos['ciudad'] ?? config('vrin.ciudad'),
             'FECHA_CARTA_VRIN' => Carbon::parse($datos['fecha'])->locale('es')->translatedFormat('j \\d\\e F \\d\\e\\l Y'),
             'NUMERO_CARTA_VRIN' => str_pad((string) $datos['numero'], 3, '0', STR_PAD_LEFT).'-'.$datos['anio'],
+            'ANIO' => $fechaRegistroDocente ? Carbon::parse($fechaRegistroDocente)->format('Y') : null,
             'REGISTRO_MESA_PARTES' => $expediente->carta_docente_registro_numero
                 ?? $datos['carta_docente_registro_numero']
                 ?? $datos['registro_mp_numero']
                 ?? $expediente->registro_mp_numero
                 ?? '—',
             'ASUNTO_CARTA' => $datos['asunto'] ?? null,
+            'CARTA_CALIDAD' => $datos['carta_calidad'] ?? '—',
+            'REGISTRO_MESA_PARTES_CALIDAD' => $datos['registro_mp_calidad'] ?? '—',
             'FECHA_ACEPTACION' => $fechaAceptacion ? Carbon::parse($fechaAceptacion)->locale('es')->translatedFormat('j \\d\\e F \\d\\e\\l Y') : null,
         ];
 

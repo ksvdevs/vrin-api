@@ -19,6 +19,8 @@ class CartaVrin extends Model
         'fecha',
         'ciudad',
         'asunto',
+        'carta_calidad',
+        'registro_mp_calidad',
         'estado',
         'emitida_por',
     ];

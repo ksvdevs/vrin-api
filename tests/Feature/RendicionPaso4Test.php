@@ -245,12 +245,12 @@ class RendicionPaso4Test extends TestCase
         $this->assertSame(1, DB::table('archivos')->where('expediente_id', 1)->where('tipo', 'CARTA_DOCENTE')->count());
     }
 
-    public function test_los_datos_de_la_solicitud_no_se_editan_despues_de_validacion(): void
+    public function test_los_datos_de_la_solicitud_no_se_editan_despues_de_generar_la_carta(): void
     {
         DB::unprepared('CREATE TABLE docentes (id INTEGER PRIMARY KEY); CREATE TABLE facultades (id INTEGER PRIMARY KEY);');
         DB::table('docentes')->insert(['id' => 1]);
         DB::table('facultades')->insert(['id' => 1]);
-        DB::table('expedientes')->where('id', 1)->update(['estado' => 'VALIDADO_CALIDAD']);
+        DB::table('expedientes')->where('id', 1)->update(['estado' => 'EN_ESPERA_OPP']);
 
         $datos = [
             'carta_docente_numero' => '001-2026',

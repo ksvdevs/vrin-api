@@ -184,6 +184,8 @@ class ExpedienteController extends Controller
                 'fecha' => $cartaVrin->fecha?->format('Y-m-d'),
                 'ciudad' => $cartaVrin->ciudad,
                 'asunto' => $cartaVrin->asunto,
+                'carta_calidad' => $cartaVrin->carta_calidad,
+                'registro_mp_calidad' => $cartaVrin->registro_mp_calidad,
                 'estado' => $cartaVrin->estado,
                 'emitida_por' => $cartaVrin->emisor?->nombre,
             ] : null,
@@ -376,12 +378,14 @@ class ExpedienteController extends Controller
     public function update(RegistrarExpedienteRequest $request, Expediente $expediente)
     {
         $this->authorize('update', $expediente);
-        abort_unless(in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD'], true), 409, 'La solicitud ya no se puede editar después de la validación de Calidad.');
+        abort_unless(in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD', 'VALIDADO_CALIDAD'], true), 409, 'La solicitud no se puede editar en su estado actual.');
 
         $datos = $request->validated();
         $docente = Docente::findOrFail($datos['docente_id']);
 
         DB::transaction(function () use ($expediente, $datos, $docente) {
+            $expediente = Expediente::query()->whereKey($expediente->id)->lockForUpdate()->firstOrFail();
+            abort_unless(in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD', 'VALIDADO_CALIDAD'], true), 409, 'La solicitud no se puede editar en su estado actual.');
             $docente = Docente::query()->whereKey($docente->id)->lockForUpdate()->firstOrFail();
             $updateData = [
                 'docente_id' => $docente->id,
@@ -392,16 +396,11 @@ class ExpedienteController extends Controller
                 'carta_docente_registro_numero' => $datos['carta_docente_registro_numero'],
                 'carta_docente_registro_fecha' => $datos['carta_docente_registro_fecha'],
                 'carta_docente_fecha' => $datos['carta_docente_fecha'],
+                'documentos_completos' => $datos['documentos_completos'],
             ];
 
-            if (in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD'], true)) {
-                $updateData['documentos_completos'] = $datos['documentos_completos'];
-                $updateData['estado'] = $datos['documentos_completos'] ? 'EN_REVISION_CALIDAD' : 'OBSERVADO';
-            }
-
-            $expediente->update($updateData);
-
-            $expediente->articulo()->update([
+            $articulo = $expediente->articulo()->firstOrFail();
+            $articulo->fill([
                 'titulo' => $datos['titulo'],
                 'revista' => $datos['revista'],
                 'base_indexadora' => $datos['base_indexadora'],
@@ -409,6 +408,19 @@ class ExpedienteController extends Controller
                 'monto_solicitado' => $datos['monto_solicitado'],
                 'doi' => $datos['doi'] ?? null,
             ]);
+            $expediente->fill($updateData);
+            $cambios = $expediente->isDirty() || $articulo->isDirty();
+
+            if (in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD'], true) || ($expediente->estado === 'VALIDADO_CALIDAD' && $cambios)) {
+                $updateData['estado'] = $datos['documentos_completos'] ? 'EN_REVISION_CALIDAD' : 'OBSERVADO';
+            }
+
+            if ($expediente->estado === 'VALIDADO_CALIDAD' && $cambios) {
+                $expediente->validacionCalidad()->delete();
+            }
+
+            $expediente->fill($updateData)->save();
+            $articulo->save();
         });
 
         return new ExpedienteResource($expediente->fresh(['docente.escuela.facultad', 'articulo']));

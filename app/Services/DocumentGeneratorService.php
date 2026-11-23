@@ -115,8 +115,18 @@ class DocumentGeneratorService
             throw new DomainException("No hay plantilla seleccionada para {$tipo} (RN-13).");
         }
 
-        $mapa = $this->construirMapa($expediente, $tipo, $datosExtra);
         $tokens = $plantilla->tokens ?? [];
+        $mapa = $this->construirMapa($expediente, $tipo, $datosExtra);
+
+        if ($tipo === 'CARTA' && in_array('ANIO', $tokens, true) && $mapa['ANIO'] !== null) {
+            $registro = (string) ($mapa['REGISTRO_MESA_PARTES'] ?? '');
+            if (preg_match('/^(.*?)[\/–-]\s*([0-9]{4})$/u', trim($registro), $partes) === 1) {
+                if ($partes[2] !== (string) $mapa['ANIO']) {
+                    throw new DomainException('El año del registro de mesa de partes no coincide con la fecha de registro de la carta docente.');
+                }
+                $mapa['REGISTRO_MESA_PARTES'] = trim($partes[1]);
+            }
+        }
 
         foreach ($tokens as $token) {
             if (! array_key_exists($token, $mapa) || $mapa[$token] === null) {
@@ -190,6 +200,7 @@ class DocumentGeneratorService
                 ? number_format((float) $articulo->monto_solicitado, 2, '.', ',')
                 : null,
             'ESCUELA' => $expediente->escuela?->nombre,
+            'ESCUELA_PROFESIONAL' => $expediente->escuela?->nombre,
             'REGLAMENTO_BASE' => config('vrin.reglamento_base'),
         ];
 

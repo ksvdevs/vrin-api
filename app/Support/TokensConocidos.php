@@ -15,6 +15,7 @@ final class TokensConocidos
         'CIUDAD',
         'FECHA_CARTA_VRIN',
         'NUMERO_CARTA_VRIN',
+        'ANIO',
         'ASUNTO_CARTA',
         'FECHA_ACEPTACION',
         'GRADO',
@@ -23,12 +24,16 @@ final class TokensConocidos
         'APELLIDO_PATERNO',
         'APELLIDO_MATERNO',
         'CARTA_DOCENTE',
+        'CARTA_CALIDAD',
+        'REGISTRO_MESA_PARTES_CALIDAD',
         'REGISTRO_MESA_PARTES',
         'MONTO_TOTAL_SOLICITADO',
         'TITULO_ARTICULO',
         'REVISTA',
         'BASE_DATOS',
         'CUARTIL',
+        'ESCUELA_PROFESIONAL',
+        'REGLAMENTO_BASE',
     ];
 
     /** @var array<int, string> */
