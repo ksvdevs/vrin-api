@@ -25,7 +25,9 @@ class RegistrarExpedienteRequest extends FormRequest
             'facultad_id' => ['required', 'integer', Rule::exists('facultades', 'id')],
             'titulo' => ['required', 'string'],
             'revista' => ['required', 'string', 'max:255'],
-            'base_indexadora' => ['required', Rule::in(['Scopus', 'Web of Science', 'SciELO', 'Otra'])],
+            'base_indexadora' => ['required_without:bases_indexadoras', Rule::in(['Scopus', 'Web of Science', 'SciELO', 'Otra'])],
+            'bases_indexadoras' => ['required_without:base_indexadora', 'array', 'min:1'],
+            'bases_indexadoras.*' => ['required', 'distinct', Rule::in(['Scopus', 'Web of Science', 'SciELO', 'Otra'])],
             'cuartil' => ['required', Rule::in(['Q1', 'Q2', 'Q3', 'Q4'])],
             'monto_solicitado' => ['required', 'numeric', 'min:0.01'], // ck_art_monto
             'doi' => ['nullable', 'string', 'max:255'], // RN-07: no obligatorio

@@ -82,7 +82,8 @@ class ExpedienteService
             $expediente->articulo()->create([
                 'titulo' => $datos['titulo'],
                 'revista' => $datos['revista'],
-                'base_indexadora' => $datos['base_indexadora'],
+                'base_indexadora' => ($datos['bases_indexadoras'] ?? [$datos['base_indexadora']])[0],
+                'bases_indexadoras' => $datos['bases_indexadoras'] ?? [$datos['base_indexadora']],
                 'cuartil' => $datos['cuartil'],
                 'monto_solicitado' => $datos['monto_solicitado'],
                 'doi' => $datos['doi'] ?? null,

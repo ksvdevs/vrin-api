@@ -10,6 +10,15 @@ use Illuminate\Validation\Rule;
 
 class GenerarCartaVrinRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $expediente = $this->route('expediente');
+        $carta = $expediente instanceof Expediente ? $expediente->opinionTecnica : null;
+        if ($carta !== null) {
+            $this->merge(['carta_calidad' => 'CARTA N° '.$carta->codigo]);
+        }
+    }
+
     public function authorize(): bool
     {
         // La autorización la maneja ExpedientePolicy en el controlador.

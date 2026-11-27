@@ -12,9 +12,6 @@ class ValidacionCalidadRequest extends FormRequest
         if (is_string($this->input('observacion'))) {
             $this->merge(['observacion' => trim($this->input('observacion'))]);
         }
-        if (is_string($this->input('motivo_correccion'))) {
-            $this->merge(['motivo_correccion' => trim($this->input('motivo_correccion'))]);
-        }
     }
 
     public function authorize(): bool
@@ -25,16 +22,17 @@ class ValidacionCalidadRequest extends FormRequest
 
     public function rules(): array
     {
-        $esCorreccion = in_array($this->route('expediente')?->estado, ['VALIDADO_CALIDAD', 'NO_CUMPLE'], true);
-
         return [
             'resultado' => ['required', 'in:CUMPLE,NO_CUMPLE'],
             'checklist' => ['required', 'array'],
-            'checklist.carta_aceptacion' => ['required', 'boolean'],
-            'checklist.docente_ordinario_contratado' => ['required', 'boolean'],
-            'checklist.afiliacion_universidad' => ['required', 'boolean'],
-            'observacion' => ['required_if:resultado,NO_CUMPLE', 'nullable', 'string'],
-            'motivo_correccion' => [$esCorreccion ? 'required' : 'nullable', 'string', 'min:10', 'max:500'],
+            'checklist.revista_indexada' => ['required', 'in:cumple,no_cumple'],
+            'checklist.alcance_reglamento' => ['required', 'in:cumple,no_cumple'],
+            'checklist.afiliacion_universidad' => ['required', 'in:cumple,no_cumple'],
+            'checklist.carta_aceptacion' => ['required', 'in:aceptada,en_revision,no_cumple'],
+            'checklist.declaracion_jurada' => ['required', 'in:verificada,no_presentada'],
+            'editorial_revista' => ['nullable', 'string', 'max:255'],
+            'etapa_revision' => ['required_if:checklist.carta_aceptacion,en_revision', 'nullable', 'string', 'max:255'],
+            'observacion' => ['nullable', 'string'],
         ];
     }
 
@@ -46,12 +44,13 @@ class ValidacionCalidadRequest extends FormRequest
             }
 
             $checklist = $this->input('checklist');
-            $todosCumplen = (bool) $checklist['carta_aceptacion']
-                && (bool) $checklist['docente_ordinario_contratado']
-                && (bool) $checklist['afiliacion_universidad'];
-            $hayObservacion = is_string($this->input('observacion')) && trim($this->input('observacion')) !== '';
-            if (($this->input('resultado') === 'CUMPLE') !== ($todosCumplen && ! $hayObservacion)) {
-                $validator->errors()->add('resultado', 'El resultado debe coincidir con los requisitos verificados y la observación.');
+            $todosCumplen = $checklist['revista_indexada'] === 'cumple'
+                && $checklist['alcance_reglamento'] === 'cumple'
+                && $checklist['afiliacion_universidad'] === 'cumple'
+                && in_array($checklist['carta_aceptacion'], ['aceptada', 'en_revision'], true)
+                && $checklist['declaracion_jurada'] === 'verificada';
+            if (($this->input('resultado') === 'CUMPLE') !== $todosCumplen) {
+                $validator->errors()->add('resultado', 'El resultado debe coincidir con los requisitos verificados.');
             }
         });
     }
@@ -59,8 +58,6 @@ class ValidacionCalidadRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'motivo_correccion.required' => 'Indica por qué necesitas corregir la evaluación.',
-            'motivo_correccion.min' => 'El motivo debe tener al menos 10 caracteres.',
             'resultado.required' => 'El resultado de la validación es obligatorio.',
             'resultado.in' => 'El resultado debe ser CUMPLE o NO_CUMPLE.',
             'checklist.required' => 'El checklist de requisitos es obligatorio.',
@@ -71,7 +68,6 @@ class ValidacionCalidadRequest extends FormRequest
             'checklist.docente_ordinario_contratado.boolean' => 'El valor de Docente Ordinario/Contratado no es válido.',
             'checklist.afiliacion_universidad.required' => 'Debe indicar la Afiliación a la Universidad.',
             'checklist.afiliacion_universidad.boolean' => 'El valor de Afiliación a la Universidad no es válido.',
-            'observacion.required_if' => 'Describe el motivo cuando algún requisito no cumple.',
         ];
     }
 }

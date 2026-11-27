@@ -25,11 +25,41 @@ class RegistroCartaDocenteTest extends TestCase
                 carta_docente_registro_numero TEXT, carta_docente_registro_fecha TEXT, carta_docente_fecha TEXT, documentos_completos INTEGER,
                 estado TEXT, etapa_actual INTEGER, created_by INTEGER, created_at TEXT, updated_at TEXT, deleted_at TEXT);
             CREATE TABLE expediente_articulos (expediente_id INTEGER PRIMARY KEY, titulo TEXT, revista TEXT,
-                base_indexadora TEXT, cuartil TEXT, monto_solicitado NUMERIC, doi TEXT, created_at TEXT, updated_at TEXT);
+                base_indexadora TEXT, bases_indexadoras TEXT, cuartil TEXT, monto_solicitado NUMERIC, doi TEXT, created_at TEXT, updated_at TEXT);
             SQL);
         DB::table('docentes')->insert(['id' => 1, 'grado' => 'Dr.', 'tipo_contrato' => 'NOMBRADO', 'escuela_id' => 1]);
         DB::table('facultades')->insert(['id' => 1]);
         Event::fake([ExpedienteRegistrado::class]);
+    }
+
+    public function test_un_articulo_puede_guardar_varias_bases_indexadoras(): void
+    {
+        $datos = [
+            'carta_docente_numero' => '030-2026',
+            'carta_docente_registro_numero' => '1393-2026',
+            'carta_docente_fecha' => '2026-07-22',
+            'carta_docente_registro_fecha' => '2026-07-23',
+            'docente_id' => 1,
+            'facultad_id' => 1,
+            'titulo' => 'Artículo en dos bases',
+            'revista' => 'Revista de prueba',
+            'bases_indexadoras' => ['Scopus', 'SciELO'],
+            'cuartil' => 'Q1',
+            'monto_solicitado' => 100,
+            'documentos_completos' => true,
+        ];
+
+        $reglas = (new RegistrarExpedienteRequest)->rules();
+        $this->assertTrue(Validator::make($datos, $reglas)->passes());
+        $this->assertTrue(Validator::make([...$datos, 'bases_indexadoras' => []], $reglas)->fails());
+        $this->assertTrue(Validator::make([...$datos, 'bases_indexadoras' => ['Scopus', 'Scopus']], $reglas)->fails());
+
+        $usuario = new Usuario;
+        $usuario->id = 1;
+        $articulo = app(ExpedienteService::class)->registrar($datos, $usuario)['expediente']->articulo;
+
+        $this->assertSame(['Scopus', 'SciELO'], $articulo->bases_indexadoras);
+        $this->assertSame('Scopus', $articulo->base_indexadora);
     }
 
     public function test_el_registro_de_carta_es_obligatorio_y_se_guarda_independiente_del_numero_de_carta(): void

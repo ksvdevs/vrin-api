@@ -15,6 +15,8 @@ class TokenParserService
 
     private const PATRON_ENCABEZADO = '/\{\{\s*([a-z_0-9]+)\s*\}\}/';
 
+    private const PATRON_OPINION = '/\$\{\s*([a-zA-Z_0-9]+)\s*\}/';
+
     /**
      * Partes del paquete DOCX que pueden contener tokens: cuerpo,
      * encabezados y pies (los {{ }} del membrete viven en header*.xml).
@@ -86,8 +88,10 @@ class TokenParserService
 
         preg_match_all(self::PATRON_CUERPO, $texto, $cuerpo);
         preg_match_all(self::PATRON_ENCABEZADO, $texto, $encabezado);
+        preg_match_all(self::PATRON_OPINION, $texto, $opinion);
 
-        $tokens = array_map('trim', [...$cuerpo[1], ...$encabezado[1]]);
+        $tokens = array_map('trim', [...$cuerpo[1], ...$encabezado[1], ...$opinion[1]]);
+        $tokens = array_values(array_diff($tokens, ['bloque_aceptado', 'bloque_condicionado']));
         $tokens = array_values(array_unique($tokens));
         sort($tokens);
 

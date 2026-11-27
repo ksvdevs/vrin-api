@@ -7,11 +7,13 @@ use App\Exceptions\DomainException;
 use App\Jobs\ConvertDocxToPdfJob;
 use App\Models\DocumentoGenerado;
 use App\Models\Expediente;
+use App\Models\Plantilla;
 use App\Models\PlantillaSeleccionada;
 use App\Models\TipoDocumentoPlantilla;
 use App\Models\Usuario;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
+use PhpOffice\PhpWord\TemplateProcessor;
 
 /**
  * Motor de generación documental (núcleo reutilizable de las Fases 6-7).
@@ -28,6 +30,7 @@ class DocumentGeneratorService
     private const TIPO_GENERADO = [
         'CARTA' => 'CARTA_VRIN',
         'RESOLUCION' => 'RESOLUCION',
+        'OPINION_TECNICA' => 'OPINION_TECNICA',
     ];
 
     public function __construct(private readonly TokenParserService $parser) {}
@@ -81,14 +84,14 @@ class DocumentGeneratorService
         }
     }
 
-    public function vistaPreviaWord(Expediente $expediente, array $datosExtra): string
+    public function vistaPreviaWord(Expediente $expediente, array $datosExtra, string $tipo = 'CARTA'): string
     {
         $directorio = storage_path('app/previews/'.Str::uuid());
         File::ensureDirectoryExists($directorio);
 
         try {
             $docx = $directorio.'/documento.docx';
-            $this->prepararDocx($expediente, 'CARTA', $datosExtra, $docx);
+            $this->prepararDocx($expediente, $tipo, $datosExtra, $docx);
 
             return File::get($docx);
         } finally {
@@ -134,6 +137,13 @@ class DocumentGeneratorService
             }
         }
 
+        if ($tipo === 'OPINION_TECNICA') {
+            $this->prepararOpinionTecnica($plantilla, $mapa, $rutaFinal);
+            $this->validarDocx($rutaFinal);
+
+            return [$plantilla, $mapa];
+        }
+
         $rutaTemporal = $rutaFinal.'.tmp.docx';
 
         // Pasada 1: delimitadores << >> (cuerpo).
@@ -169,6 +179,48 @@ class DocumentGeneratorService
 
     }
 
+    private function prepararOpinionTecnica(Plantilla $plantilla, array $mapa, string $rutaFinal): void
+    {
+        // La plantilla de Calidad usa macros ${...} y dos bloques excluyentes.
+        PlantillaProcessor::fijarDelimitadores('${', '}');
+        try {
+            $procesador = new TemplateProcessor($this->rutaAbsoluta($plantilla->archivo_path));
+            $tipo = $mapa['TIPO_OPINION'] ?? '';
+            $tieneBloqueDesfavorable = in_array('bloque_desfavorable', $procesador->getVariables(), true);
+            $bloqueElegido = match ($tipo) {
+                'FAVORABLE_CONDICIONADA' => 'bloque_condicionado',
+                'DESFAVORABLE' => $tieneBloqueDesfavorable ? 'bloque_desfavorable' : 'bloque_aceptado',
+                default => 'bloque_aceptado',
+            };
+            foreach (['bloque_aceptado', 'bloque_condicionado', 'bloque_desfavorable'] as $bloque) {
+                if ($bloque !== 'bloque_desfavorable' || $tieneBloqueDesfavorable) {
+                    $procesador->cloneBlock($bloque, $bloque === $bloqueElegido ? 1 : 0);
+                }
+            }
+            foreach ($mapa as $clave => $valor) {
+                if (is_scalar($valor) || $valor === null) {
+                    $procesador->setValue($clave, $this->escapar($valor));
+                }
+            }
+            $procesador->saveAs($rutaFinal);
+            if ($tipo === 'DESFAVORABLE' && ! $tieneBloqueDesfavorable) {
+                app(OpinionDesfavorableFormatter::class)->aplicar($rutaFinal, $mapa);
+            }
+        } finally {
+            PlantillaProcessor::fijarDelimitadores('<<', '>>');
+        }
+
+        $zip = new \ZipArchive;
+        if ($zip->open($rutaFinal) !== true) {
+            throw new DomainException('No se pudo verificar la opinión técnica generada.');
+        }
+        $xml = $zip->getFromName('word/document.xml');
+        $zip->close();
+        if (! is_string($xml) || preg_match('/\$\{[^}]+\}/', html_entity_decode(strip_tags($xml), ENT_QUOTES | ENT_XML1, 'UTF-8'))) {
+            throw new DomainException('La plantilla de opinión técnica contiene campos sin completar.');
+        }
+    }
+
     /**
      * Defaults desde el expediente (snapshot + relaciones) fusionados con los
      * datosExtra del ejecutor (estos ganan). Los tokens de etapas futuras
@@ -194,7 +246,7 @@ class DocumentGeneratorService
             'FECHA_CARTA_DOCENTE' => $expediente->carta_docente_fecha?->format('d/m/Y'),
             'TITULO_ARTICULO' => $articulo?->titulo,
             'REVISTA' => $articulo?->revista,
-            'BASE_DATOS' => $articulo?->base_indexadora,
+            'BASE_DATOS' => $articulo ? implode(', ', $articulo->bases_indexadoras) : null,
             'CUARTIL' => $articulo?->cuartil,
             'MONTO_TOTAL_SOLICITADO' => $articulo !== null
                 ? number_format((float) $articulo->monto_solicitado, 2, '.', ',')

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\NombreDocente;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -35,6 +37,21 @@ class Docente extends Model
             'activo' => 'boolean',
             'synced_at' => 'datetime',
         ];
+    }
+
+    protected function nombres(): Attribute
+    {
+        return Attribute::make(set: fn (?string $valor): ?string => NombreDocente::normalizar($valor));
+    }
+
+    protected function apellidoPaterno(): Attribute
+    {
+        return Attribute::make(set: fn (?string $valor): ?string => NombreDocente::normalizar($valor));
+    }
+
+    protected function apellidoMaterno(): Attribute
+    {
+        return Attribute::make(set: fn (?string $valor): ?string => NombreDocente::normalizar($valor));
     }
 
     public function escuela()

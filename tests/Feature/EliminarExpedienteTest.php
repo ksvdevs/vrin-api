@@ -97,7 +97,7 @@ class EliminarExpedienteTest extends TestCase
     private function tablasDependientes(): array
     {
         return [
-            'archivos', 'cartas_vrin', 'documentos_generados', 'expediente_articulos',
+            'archivos', 'cartas_vrin', 'cartas_opinion_tecnica', 'documentos_generados', 'expediente_articulos',
             'observaciones', 'rendiciones', 'resoluciones', 'respuestas_opp',
             'validaciones_calidad',
         ];

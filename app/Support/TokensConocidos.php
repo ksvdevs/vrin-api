@@ -37,6 +37,18 @@ final class TokensConocidos
     ];
 
     /** @var array<int, string> */
+    public const OPINION_TECNICA = [
+        'OPINION', 'cargo_destinatario', 'cargo_firmante', 'codigo_carta',
+        'condicion_docente', 'declaracion_jurada_anexo', 'declaracion_jurada_fin',
+        'declaracion_jurada_inicio', 'denominacion_anio', 'destinatario',
+        'editorial', 'escuela_profesional', 'estado_revision', 'etapa_revision',
+        'evaluacion_requisito_1', 'evaluacion_requisito_2',
+        'evaluacion_requisito_3', 'evaluacion_requisito_4', 'fecha',
+        'firmante', 'genero_docente', 'indexacion', 'nombre_docente', 'nombre_revista',
+        'prefijo_editorial', 'resolucion_reglamento', 'saludo_destinatario',
+        'solicitante_asunto', 'texto_cuartil', 'titulo_articulo',
+    ];
+
     public const RESOLUCION = [
         'numero_resolucion',
         'anio',
@@ -75,6 +87,7 @@ final class TokensConocidos
         return match ($tipoCodigo) {
             'CARTA' => self::CARTA,
             'RESOLUCION' => self::RESOLUCION,
+            'OPINION_TECNICA' => self::OPINION_TECNICA,
             default => [],
         };
     }

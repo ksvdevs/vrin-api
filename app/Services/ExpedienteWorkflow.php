@@ -203,6 +203,10 @@ class ExpedienteWorkflow
                 continue;
             }
 
+            if ($meta['ejecutor'] === 'carta_vrin' && ! $this->tieneValidacionFavorable($expediente)) {
+                continue;
+            }
+
             $disponibles[] = [
                 'destino' => $destino,
                 'accion' => $meta['accion'] !== null
@@ -226,6 +230,31 @@ class ExpedienteWorkflow
         }
 
         return $expediente->cartaVrin()->exists();
+    }
+
+    private function tieneOpinionTecnica(Expediente $expediente): bool
+    {
+        if ($expediente->relationLoaded('opinionTecnica')) {
+            return $expediente->getRelation('opinionTecnica') !== null;
+        }
+
+        return $expediente->opinionTecnica()->exists();
+    }
+
+    private function tieneValidacionFavorable(Expediente $expediente): bool
+    {
+        $opinion = $expediente->opinionTecnica;
+
+        return $opinion !== null
+            && in_array($opinion->tipo, ['FAVORABLE', 'FAVORABLE_CONDICIONADA'], true)
+            && $opinion->tipo === $expediente->validacionCalidad?->opinion_tipo;
+    }
+
+    public function verificarValidacionParaCarta(Expediente $expediente): void
+    {
+        if (! $this->tieneValidacionFavorable($expediente)) {
+            throw new DomainException('Calidad debe generar una carta de opinión favorable antes de la carta a OPP.');
+        }
     }
 
     /**
@@ -272,6 +301,10 @@ class ExpedienteWorkflow
                 );
             }
 
+            if ($meta['ejecutor'] === 'carta_vrin') {
+                $this->verificarValidacionParaCarta($expediente);
+            }
+
             $eventoPayload = match ($meta['ejecutor']) {
                 'validacion' => $this->ejecutarValidacion($expediente, $destino, $actor, $payload),
                 'subsanacion' => $this->ejecutarSubsanacion($expediente),
@@ -302,12 +335,18 @@ class ExpedienteWorkflow
     {
         $resultado = $destino === 'VALIDADO_CALIDAD' ? 'CUMPLE' : 'NO_CUMPLE';
         $checklist = $payload['checklist'] ?? [];
+        $editorialRevista = $payload['editorial_revista'] ?? null;
+        $opinionTipo = $resultado === 'NO_CUMPLE' ? 'DESFAVORABLE'
+            : (($checklist['carta_aceptacion'] ?? null) === 'en_revision' ? 'FAVORABLE_CONDICIONADA' : 'FAVORABLE');
         $observacion = $payload['observacion'] ?? null;
         $anterior = $expediente->validacionCalidad;
         $esCorreccion = in_array($expediente->estado, ['VALIDADO_CALIDAD', 'NO_CUMPLE'], true);
         $datosAnteriores = $anterior ? [
             'resultado' => $anterior->resultado,
+            'opinion_tipo' => $anterior->opinion_tipo,
             'checklist' => $anterior->checklist,
+            'editorial_revista' => $anterior->editorial_revista,
+            'etapa_revision' => $anterior->etapa_revision,
             'observacion' => $anterior->observacion,
             'validado_por' => $anterior->validado_por,
             'validado_at' => $anterior->validado_at?->format('Y-m-d H:i:s'),
@@ -320,15 +359,18 @@ class ExpedienteWorkflow
             if ($anterior === null) {
                 throw new DomainException('El expediente no tiene una evaluación previa para corregir.');
             }
-            $motivo = trim((string) ($payload['motivo_correccion'] ?? ''));
-            if (mb_strlen($motivo) < 10 || mb_strlen($motivo) > 500) {
-                throw new DomainException('Indica un motivo de entre 10 y 500 caracteres para corregir la evaluación.');
-            }
         }
 
         if ($anterior !== null) {
             $expediente->observaciones()->where('etapa', 1)->where('origen', 'CALIDAD')
                 ->whereNull('resuelta_at')->update(['resuelta_at' => now()]);
+        }
+
+        if ($esCorreccion) {
+            $expediente->opinionesTecnicas()->where('es_vigente', true)->update(['es_vigente' => false]);
+            $expediente->documentosGenerados()->where('tipo', 'OPINION_TECNICA')
+                ->where('es_vigente', true)->update(['es_vigente' => false]);
+            $expediente->unsetRelation('opinionTecnica');
         }
 
         $expediente->cerrado_at = null;
@@ -337,7 +379,10 @@ class ExpedienteWorkflow
             ['expediente_id' => $expediente->id],
             [
                 'resultado' => $resultado,
+                'opinion_tipo' => $opinionTipo,
                 'checklist' => $checklist,
+                'editorial_revista' => $editorialRevista,
+                'etapa_revision' => $payload['etapa_revision'] ?? null,
                 'observacion' => $observacion,
                 'validado_por' => $actor->id,
                 'validado_at' => now(),
@@ -355,7 +400,10 @@ class ExpedienteWorkflow
 
         $validacionActual = [
             'resultado' => $resultado,
+            'opinion_tipo' => $opinionTipo,
             'checklist' => $checklist,
+            'editorial_revista' => $editorialRevista,
+            'etapa_revision' => $payload['etapa_revision'] ?? null,
             'observacion' => $observacion,
             'validado_por' => $actor->id,
             'validado_at' => now()->format('Y-m-d H:i:s'),
@@ -366,7 +414,7 @@ class ExpedienteWorkflow
         }
 
         return [
-            'validacion' => $validacionActual + ['motivo_correccion' => $motivo],
+            'validacion' => $validacionActual,
             'validacion_anterior' => $datosAnteriores,
         ];
     }

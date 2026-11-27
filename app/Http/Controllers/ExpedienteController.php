@@ -35,6 +35,7 @@ class ExpedienteController extends Controller
             'busqueda' => ['nullable', 'string', 'max:200'],
             'periodo' => ['nullable', 'integer', 'between:1900,2100'],
             'estado' => ['nullable', 'string', Rule::in(EstadoExpediente::todos())],
+            'validacion' => ['nullable', 'string', Rule::in(['PENDIENTE', 'VALIDADO'])],
             'desde' => ['nullable', 'date'],
             'hasta' => ['nullable', 'date'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -45,6 +46,8 @@ class ExpedienteController extends Controller
                 'docente.escuela.facultad',
                 'docenteHistorico',
                 'articulo',
+                'validacionCalidad',
+                'opinionTecnica',
                 // Evita el N+1 de transicionesDisponibles() en el resource (2 EXISTS por fila).
                 'cartaVrin:expediente_id',
                 'documentosGenerados' => fn ($consulta) => $consulta->where('tipo', 'CARTA_VRIN')->select('id', 'expediente_id', 'tipo'),
@@ -53,6 +56,12 @@ class ExpedienteController extends Controller
 
         if (! empty($filtros['estado'])) {
             $expedientes->where('estado', $filtros['estado']);
+        }
+
+        if (($filtros['validacion'] ?? null) === 'VALIDADO') {
+            $expedientes->whereHas('validacionCalidad');
+        } elseif (($filtros['validacion'] ?? null) === 'PENDIENTE') {
+            $expedientes->whereDoesntHave('validacionCalidad');
         }
 
         if (! empty($filtros['periodo'])) {
@@ -102,6 +111,7 @@ class ExpedienteController extends Controller
             'escuela.facultad',
             'articulo',
             'validacionCalidad.validador',
+            'opinionTecnica',
             'cartaVrin.emisor',
             'documentosGenerados' => fn ($consulta) => $consulta->with('plantilla:id,codigo,version')->orderByDesc('id'),
             'respuestaOpp.registrador',
@@ -151,6 +161,7 @@ class ExpedienteController extends Controller
                 // Snapshot congelado al registrar (grado/contrato/escuela del expediente).
                 'grado' => $expediente->grado ?? $docente->grado,
                 'tipo_contrato' => $expediente->tipo_contrato ?? $docente->tipo_contrato,
+                'categoria' => $docente->categoria,
                 'email' => $docente->email,
                 'escuela' => $expediente->escuela ? [
                     'id' => $expediente->escuela->id,
@@ -165,6 +176,7 @@ class ExpedienteController extends Controller
                 'titulo' => $articulo->titulo,
                 'revista' => $articulo->revista,
                 'base_indexadora' => $articulo->base_indexadora,
+                'bases_indexadoras' => $articulo->bases_indexadoras,
                 'cuartil' => $articulo->cuartil,
                 'monto_solicitado' => (float) $articulo->monto_solicitado,
                 'doi' => $articulo->doi,
@@ -172,11 +184,20 @@ class ExpedienteController extends Controller
             ] : null,
             'validacion_calidad' => $validacion ? [
                 'resultado' => $validacion->resultado,
+                'opinion_tipo' => $validacion->opinion_tipo,
                 'checklist' => $validacion->checklist,
+                'editorial_revista' => $validacion->editorial_revista,
+                'etapa_revision' => $validacion->etapa_revision,
                 'observacion' => $validacion->observacion,
-                'ultimo_motivo_reevaluacion' => $expediente->ultimoMotivoReevaluacion(),
                 'validado_at' => $validacion->validado_at?->format('Y-m-d H:i:s'),
                 'validado_por' => $validacion->validador?->nombre,
+            ] : null,
+            'carta_opinion_tecnica' => $expediente->opinionTecnica ? [
+                'numero' => $expediente->opinionTecnica->numero,
+                'anio' => $expediente->opinionTecnica->anio,
+                'fecha' => $expediente->opinionTecnica->fecha?->format('Y-m-d'),
+                'codigo' => $expediente->opinionTecnica->codigo,
+                'tipo' => $expediente->opinionTecnica->tipo,
             ] : null,
             'carta_vrin' => $cartaVrin ? [
                 'numero' => $cartaVrin->numero,
@@ -241,6 +262,7 @@ class ExpedienteController extends Controller
                 'created_at' => $observacion->created_at?->format('Y-m-d H:i:s'),
             ])->values(),
             'documentos_generados' => $expediente->documentosGenerados
+                ->filter(fn ($documento) => $documento->tipo !== 'OPINION_TECNICA' || $request->user()->rol_codigo !== 'SECRETARIA')
                 ->map(fn ($documento) => [
                     'id' => $documento->id,
                     'tipo' => $documento->tipo,
@@ -265,6 +287,7 @@ class ExpedienteController extends Controller
         $this->authorize('view', $expediente);
 
         abort_unless($documentoGenerado->expediente_id === $expediente->id, 404);
+        abort_if($documentoGenerado->tipo === 'OPINION_TECNICA' && $request->user()->rol_codigo === 'SECRETARIA', 403, 'La carta de Calidad es de uso del especialista de Calidad.');
 
         $formato = $request->validate(['formato' => ['nullable', 'in:pdf,docx']])['formato'] ?? 'pdf';
 
@@ -379,6 +402,7 @@ class ExpedienteController extends Controller
     {
         $this->authorize('update', $expediente);
         abort_unless(in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD', 'VALIDADO_CALIDAD'], true), 409, 'La solicitud no se puede editar en su estado actual.');
+        abort_if($expediente->opinionTecnica()->exists(), 409, 'La carta de opinión técnica ya fue emitida para este expediente.');
 
         $datos = $request->validated();
         $docente = Docente::findOrFail($datos['docente_id']);
@@ -386,6 +410,7 @@ class ExpedienteController extends Controller
         DB::transaction(function () use ($expediente, $datos, $docente) {
             $expediente = Expediente::query()->whereKey($expediente->id)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($expediente->estado, ['OBSERVADO', 'EN_REVISION_CALIDAD', 'VALIDADO_CALIDAD'], true), 409, 'La solicitud no se puede editar en su estado actual.');
+            abort_if($expediente->opinionTecnica()->exists(), 409, 'La carta de opinión técnica ya fue emitida para este expediente.');
             $docente = Docente::query()->whereKey($docente->id)->lockForUpdate()->firstOrFail();
             $updateData = [
                 'docente_id' => $docente->id,
@@ -400,14 +425,19 @@ class ExpedienteController extends Controller
             ];
 
             $articulo = $expediente->articulo()->firstOrFail();
+            $basesIndexadoras = $datos['bases_indexadoras'] ?? [$datos['base_indexadora']];
+            $basesModificadas = $articulo->bases_indexadoras !== $basesIndexadoras;
             $articulo->fill([
                 'titulo' => $datos['titulo'],
                 'revista' => $datos['revista'],
-                'base_indexadora' => $datos['base_indexadora'],
+                'base_indexadora' => $basesIndexadoras[0],
                 'cuartil' => $datos['cuartil'],
                 'monto_solicitado' => $datos['monto_solicitado'],
                 'doi' => $datos['doi'] ?? null,
             ]);
+            if ($basesModificadas) {
+                $articulo->bases_indexadoras = $basesIndexadoras;
+            }
             $expediente->fill($updateData);
             $cambios = $expediente->isDirty() || $articulo->isDirty();
 
@@ -443,6 +473,7 @@ class ExpedienteController extends Controller
             foreach ([
                 'archivos',
                 'cartas_vrin',
+                'cartas_opinion_tecnica',
                 'documentos_generados',
                 'expediente_articulos',
                 'observaciones',

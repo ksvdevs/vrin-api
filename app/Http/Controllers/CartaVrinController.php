@@ -61,9 +61,10 @@ class CartaVrinController extends Controller
         ]);
     }
 
-    public function preview(GenerarCartaVrinRequest $request, Expediente $expediente, DocumentGeneratorService $generator): Response
+    public function preview(GenerarCartaVrinRequest $request, Expediente $expediente, DocumentGeneratorService $generator, ExpedienteWorkflow $workflow): Response
     {
         $this->authorize('generarCarta', $expediente);
+        $workflow->verificarValidacionParaCarta($expediente);
         $datos = $request->validated();
         $fechaAceptacion = $expediente->carta_docente_registro_fecha
             ?? $datos['carta_docente_registro_fecha']

@@ -18,7 +18,10 @@ class ValidacionCalidad extends Model
     protected $fillable = [
         'expediente_id',
         'resultado',
+        'opinion_tipo',
         'checklist',
+        'editorial_revista',
+        'etapa_revision',
         'observacion',
         'validado_por',
         'validado_at',

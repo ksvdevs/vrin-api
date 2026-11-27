@@ -17,6 +17,7 @@ class ExpedienteArticulo extends Model
         'titulo',
         'revista',
         'base_indexadora',
+        'bases_indexadoras',
         'cuartil',
         'monto_solicitado',
         'doi',
@@ -27,6 +28,7 @@ class ExpedienteArticulo extends Model
     {
         return [
             'monto_solicitado' => 'decimal:2',
+            'bases_indexadoras' => 'array',
             'fecha_aceptacion' => 'date',
         ];
     }
@@ -34,5 +36,14 @@ class ExpedienteArticulo extends Model
     public function expediente()
     {
         return $this->belongsTo(Expediente::class, 'expediente_id');
+    }
+
+    public function getBasesIndexadorasAttribute($value): array
+    {
+        $bases = $value ? json_decode($value, true) : null;
+
+        return is_array($bases) && count($bases) > 0
+            ? $bases
+            : ($this->base_indexadora ? [$this->base_indexadora] : []);
     }
 }

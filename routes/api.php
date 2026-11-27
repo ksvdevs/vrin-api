@@ -10,6 +10,7 @@ use App\Http\Controllers\ExpedienteController;
 use App\Http\Controllers\FacultadController;
 use App\Http\Controllers\GoogleDriveController;
 use App\Http\Controllers\OcrController;
+use App\Http\Controllers\OpinionTecnicaController;
 use App\Http\Controllers\PingController;
 use App\Http\Controllers\PlantillaController;
 use App\Http\Controllers\PlantillaSeleccionController;
@@ -66,6 +67,9 @@ Route::middleware(['auth:sanctum', EnsureActiveUser::class])->group(function () 
 
     // Fase 4 — Validación de Calidad (RN-01/RN-02) y subsanación (RN-12).
     Route::post('/expedientes/{expediente}/validacion', [ValidacionController::class, 'store']);
+    Route::get('/cartas-opinion-tecnica/sugerencia', [OpinionTecnicaController::class, 'sugerencia']);
+    Route::post('/expedientes/{expediente}/opinion-tecnica/preview', [OpinionTecnicaController::class, 'preview']);
+    Route::post('/expedientes/{expediente}/opinion-tecnica', [OpinionTecnicaController::class, 'store']);
     Route::patch('/expedientes/{expediente}/documentos-completos', [ExpedienteController::class, 'marcarDocumentosCompletos']);
 
     // Fase 5 — Gestor de plantillas, selección vigente (RN-13) y generación documental.

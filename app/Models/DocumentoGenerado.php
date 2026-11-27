@@ -38,6 +38,13 @@ class DocumentoGenerado extends Model
 
     public function nombreArchivo(string $extension = 'docx'): string
     {
+        if ($this->tipo === 'OPINION_TECNICA') {
+            $codigo = $this->datos['codigo_carta'] ?? null;
+            if (is_string($codigo) && preg_match('/^[A-Za-z0-9-]+$/D', $codigo)) {
+                return "CARTA_CALIDAD_{$codigo}_v{$this->version}.{$extension}";
+            }
+        }
+
         if ($this->tipo === 'RESOLUCION') {
             $numero = $this->datos['numero_resolucion'] ?? null;
             $anio = $this->datos['anio'] ?? null;

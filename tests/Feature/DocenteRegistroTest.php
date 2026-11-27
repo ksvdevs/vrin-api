@@ -70,6 +70,63 @@ class DocenteRegistroTest extends TestCase
         $this->assertDatabaseHas('docentes', ['id' => 1, 'genero' => 'OTRO', 'celular' => null, 'categoria' => 'CONTRATADO']);
     }
 
+    public function test_guarda_nombres_de_docentes_con_mayuscula_inicial_y_conserva_la_enie(): void
+    {
+        $personas = [
+            ['WILMER', 'REAÑO', 'SANCHEZ', 'Wilmer', 'ReaÑo', 'Sanchez'],
+            ['DANILO', 'SAAVEDRA', 'ORE', 'Danilo', 'Saavedra', 'Ore'],
+            ['franKLIN', 'LOZANO', 'CUSI', 'Franklin', 'Lozano', 'Cusi'],
+        ];
+
+        foreach ($personas as $indice => [$nombres, $paterno, $materno, $esperadoNombre, $esperadoPaterno, $esperadoMaterno]) {
+            $id = $indice + 1;
+            $this->postJson('/api/docentes', [
+                'dni' => '7710014'.$id,
+                'nombres' => "  {$nombres}  ",
+                'apellido_paterno' => $paterno,
+                'apellido_materno' => $materno,
+                'genero' => 'MASCULINO',
+                'grado' => 'Dr.',
+                'categoria' => 'CONTRATADO',
+                'escuela_id' => 1,
+                'email' => "docente{$id}@example.com",
+                'activo' => true,
+            ])->assertCreated()
+                ->assertJsonPath('nombres', $esperadoNombre)
+                ->assertJsonPath('apellido_paterno', $esperadoPaterno)
+                ->assertJsonPath('apellido_materno', $esperadoMaterno);
+
+            $this->assertDatabaseHas('docentes_historicos', [
+                'id' => $id,
+                'nombres' => $esperadoNombre,
+                'apellido_paterno' => $esperadoPaterno,
+                'apellido_materno' => $esperadoMaterno,
+            ]);
+        }
+    }
+
+    public function test_normaliza_los_nombres_ya_existentes_en_catalogo_e_historial(): void
+    {
+        DB::table('docentes')->insert([
+            'id' => 1, 'dni' => '77100141', 'nombres' => 'WILMER',
+            'apellido_paterno' => 'REAÑO', 'apellido_materno' => 'SANCHEZ',
+        ]);
+        DB::table('docentes_historicos')->insert([
+            'id' => 1, 'dni' => '77100141', 'nombres' => 'WILMER',
+            'apellido_paterno' => 'REAÑO', 'apellido_materno' => 'SANCHEZ',
+        ]);
+
+        $migracion = require database_path('migrations/2026_11_23_171505_normalize_docente_names_in_catalog.php');
+        $migracion->up();
+
+        foreach (['docentes', 'docentes_historicos'] as $tabla) {
+            $this->assertDatabaseHas($tabla, [
+                'id' => 1, 'nombres' => 'Wilmer',
+                'apellido_paterno' => 'ReaÑo', 'apellido_materno' => 'Sanchez',
+            ]);
+        }
+    }
+
     public function test_exige_genero_y_valida_celular_en_el_registro(): void
     {
         $this->postJson('/api/docentes', [
@@ -129,17 +186,17 @@ class DocenteRegistroTest extends TestCase
         config(['services.apisperu.token' => 'token-prueba']);
         Http::fake(['dniruc.apisperu.com/*' => Http::response([
             'success' => true,
-            'nombres' => 'Maria Elena',
-            'apellidoPaterno' => 'Quispe',
-            'apellidoMaterno' => 'Rojas',
+            'nombres' => 'MARÍA ELENA',
+            'apellidoPaterno' => 'REAÑO',
+            'apellidoMaterno' => 'SANCHEZ',
         ])]);
 
         $this->getJson('/api/docentes/consultar-dni?dni=77100148')
             ->assertOk()
             ->assertJsonPath('registrado', false)
-            ->assertJsonPath('datos.nombres', 'Maria Elena')
-            ->assertJsonPath('datos.apellido_paterno', 'Quispe')
-            ->assertJsonPath('datos.apellido_materno', 'Rojas');
+            ->assertJsonPath('datos.nombres', 'María Elena')
+            ->assertJsonPath('datos.apellido_paterno', 'ReaÑo')
+            ->assertJsonPath('datos.apellido_materno', 'Sanchez');
 
         Http::assertSent(fn ($request): bool => str_contains($request->url(), '/api/v1/dni/77100148')
             && str_contains($request->url(), 'token=token-prueba'));

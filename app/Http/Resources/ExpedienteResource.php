@@ -32,6 +32,12 @@ class ExpedienteResource extends JsonResource
             ],
             'titulo' => $expediente->articulo?->titulo,
             'base_indexadora' => $expediente->articulo?->base_indexadora,
+            'opinion_tipo' => $expediente->validacionCalidad?->opinion_tipo,
+            'estado_validacion' => $expediente->validacionCalidad === null ? 'PENDIENTE' : 'VALIDADO',
+            'carta_opinion_generada' => $expediente->opinionTecnica !== null,
+            'carta_opp_generada' => $expediente->cartaVrin !== null
+                || $expediente->documentosGenerados->where('tipo', 'CARTA_VRIN')->isNotEmpty(),
+            'bases_indexadoras' => $expediente->articulo?->bases_indexadoras ?? [],
             'cuartil' => $expediente->articulo?->cuartil,
             'estado' => $expediente->estado,
             'etapa' => EstadoExpediente::etapa($expediente->estado),

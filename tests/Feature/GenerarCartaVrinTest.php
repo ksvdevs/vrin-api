@@ -6,13 +6,16 @@ use App\Jobs\ConvertDocxToPdfJob;
 use App\Models\Archivo;
 use App\Models\CartaVrin;
 use App\Models\DocumentoGenerado;
+use App\Models\Expediente;
 use App\Models\ExpedienteArticulo;
 use App\Models\Resolucion;
 use App\Models\Rol;
 use App\Models\Usuario;
 use App\Services\ConvertidorPdfService;
+use App\Services\ExpedienteWorkflow;
 use App\Services\PlantillaProcessor;
 use App\Services\TokenParserService;
+use App\Support\TokensConocidos;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -115,6 +118,256 @@ class GenerarCartaVrinTest extends TestCase
         $this->assertDatabaseHas('auditoria', ['expediente_id' => 1, 'accion' => 'estado.cambiado']);
     }
 
+    public function test_secretaria_no_puede_generar_carta_sin_validacion_favorable_de_calidad(): void
+    {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
+
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())->assertStatus(409);
+        $this->assertDatabaseMissing('cartas_vrin', ['expediente_id' => 1]);
+    }
+
+    public function test_validacion_condicionada_requiere_carta_favorable_antes_de_habilitar_opp(): void
+    {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
+        DB::table('validaciones_calidad')->where('expediente_id', 1)->update([
+            'expediente_id' => 1,
+            'resultado' => 'CUMPLE',
+            'opinion_tipo' => 'FAVORABLE_CONDICIONADA',
+            'checklist' => json_encode(['carta_aceptacion' => 'en_revision']),
+            'etapa_revision' => 'En revisión editorial',
+        ]);
+
+        $transiciones = app(ExpedienteWorkflow::class)->transicionesDisponibles(
+            Expediente::findOrFail(1), $this->app['auth']->user(),
+        );
+        $this->assertFalse(collect($transiciones)->contains(
+            fn (array $transicion): bool => $transicion['habilitada'] && ($transicion['accion']['clave'] ?? null) === 'generar_carta',
+        ));
+
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())->assertStatus(409);
+
+        DB::table('cartas_opinion_tecnica')->insert([
+            'expediente_id' => 1, 'codigo' => '091-2026-CALIDAD', 'tipo' => 'FAVORABLE_CONDICIONADA',
+            'numero' => 91, 'anio' => 2026, 'fecha' => '2026-11-26',
+        ]);
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())
+            ->assertCreated()->assertJsonPath('estado', 'EN_ESPERA_OPP');
+    }
+
+    public function test_calidad_no_puede_cambiar_la_plantilla_vigente_elegida_por_el_administrador(): void
+    {
+        $usuario = new Usuario;
+        $usuario->forceFill(['id' => 1, 'nombres' => 'Calidad', 'apellidos' => 'Prueba']);
+        $usuario->setRelation('rolRef', new Rol(['nombre' => 'Calidad']));
+        $this->actingAs($usuario);
+
+        $this->postJson('/api/plantilla-seleccion', [
+            'modulo' => 'ARTICULOS', 'tipo_documento_id' => 1, 'plantilla_id' => 1,
+        ])->assertForbidden();
+    }
+
+    public function test_calidad_genera_opinion_condicionada_con_numero_fecha_y_bloque_correcto(): void
+    {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
+        DB::table('validaciones_calidad')->where('expediente_id', 1)->update([
+            'expediente_id' => 1, 'resultado' => 'CUMPLE',
+            'opinion_tipo' => 'FAVORABLE_CONDICIONADA',
+            'etapa_revision' => 'En revisión editorial',
+            'checklist' => '{}',
+        ]);
+        $word = new PhpWord;
+        $seccion = $word->addSection();
+        $seccion->addText('CARTA N° ${codigo_carta} — ${fecha}');
+        $seccion->addText('Solicitud presentada por ${genero_docente} ${nombre_docente}');
+        $seccion->addText('${bloque_aceptado}');
+        $seccion->addText('Aceptación oficial');
+        $seccion->addText('${/bloque_aceptado}');
+        $seccion->addText('${bloque_condicionado}');
+        $seccion->addText('Condicionado: ${etapa_revision}');
+        $seccion->addText('${/bloque_condicionado}');
+        IOFactory::createWriter($word, 'Word2007')->save(storage_path('app/plantillas/opinion.docx'));
+        DB::table('tipos_documento_plantilla')->insert(['id' => 3, 'codigo' => 'OPINION_TECNICA']);
+        DB::table('plantillas')->insert([
+            'id' => 3, 'estado' => 'ACTIVO', 'archivo_path' => 'plantillas/opinion.docx',
+            'tokens' => json_encode(['codigo_carta', 'fecha', 'etapa_revision', 'genero_docente']),
+        ]);
+        DB::table('plantilla_seleccionada')->insert([
+            'modulo' => 'ARTICULOS', 'tipo_documento_id' => 3, 'plantilla_id' => 3,
+        ]);
+        $tokensPlantilla = app(TokenParserService::class)->extraer(storage_path('app/plantillas/opinion.docx'));
+        $this->assertContains('genero_docente', $tokensPlantilla);
+        $this->assertSame([], TokensConocidos::sinMapeo($tokensPlantilla, 'OPINION_TECNICA'));
+        $usuario = new Usuario;
+        $usuario->forceFill(['id' => 1, 'nombres' => 'Calidad', 'apellidos' => 'Prueba']);
+        $usuario->setRelation('rolRef', new Rol(['nombre' => 'Calidad']));
+        $this->actingAs($usuario);
+
+        $this->postJson('/api/expedientes/1/opinion-tecnica', [
+            'numero' => 91, 'fecha' => '2026-11-26', 'serie' => 'FLC-VRIN-UNAMBA',
+            'denominacion_anio' => 'Año de prueba', 'saludo_destinatario' => 'Señor:',
+            'destinatario' => 'Destinatario', 'cargo_destinatario' => 'Vicerrector',
+            'firmante' => 'Firmante', 'cargo_firmante' => 'Especialista',
+        ])->assertCreated()->assertJsonPath('carta.codigo', '091-2026-FLC-VRIN-UNAMBA');
+
+        $documento = DocumentoGenerado::where('expediente_id', 1)->where('tipo', 'OPINION_TECNICA')->firstOrFail();
+        $this->assertSame('el', $documento->datos['genero_docente']);
+        $this->get("/api/expedientes/1/documentos/{$documento->id}?formato=docx")
+            ->assertOk()
+            ->assertHeader('Content-Disposition', 'attachment; filename=CARTA_CALIDAD_091-2026-FLC-VRIN-UNAMBA_v1.docx');
+        $this->postJson("/api/expedientes/1/documentos/{$documento->id}/drive")->assertForbidden();
+        $secretaria = new Usuario;
+        $secretaria->forceFill(['id' => 2, 'nombres' => 'Secretaría', 'apellidos' => 'Prueba']);
+        $secretaria->setRelation('rolRef', new Rol(['nombre' => 'Secretaría']));
+        $this->actingAs($secretaria);
+        $this->get("/api/expedientes/1/documentos/{$documento->id}?formato=docx")->assertForbidden();
+        $this->get("/api/expedientes/1/documentos/{$documento->id}?formato=pdf")->assertForbidden();
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open(storage_path('app/'.$documento->docx_path)));
+        $xml = $zip->getFromName('word/document.xml');
+        $zip->close();
+        $this->assertStringContainsString('Condicionado: En revisión editorial', $xml);
+        $this->assertStringContainsString('Solicitud presentada por el Dr. Docente Prueba Ejemplo', $xml);
+        $this->assertStringNotContainsString('Aceptación oficial', $xml);
+        $this->assertStringNotContainsString('${', $xml);
+
+        $this->actingAs($usuario);
+        $this->postJson('/api/expedientes/1/opinion-tecnica', [
+            'numero' => 92, 'fecha' => '2026-11-27', 'serie' => 'FLC-VRIN-UNAMBA',
+            'denominacion_anio' => 'Año de prueba', 'saludo_destinatario' => 'Señor:',
+            'destinatario' => 'Destinatario', 'cargo_destinatario' => 'Vicerrector',
+            'firmante' => 'Firmante', 'cargo_firmante' => 'Especialista',
+        ])->assertCreated()->assertJsonPath('documento.version', 2);
+        $this->assertDatabaseHas('cartas_opinion_tecnica', ['expediente_id' => 1, 'numero' => 91, 'es_vigente' => 0]);
+        $this->assertDatabaseHas('cartas_opinion_tecnica', ['expediente_id' => 1, 'numero' => 92, 'es_vigente' => 1]);
+        $this->assertDatabaseHas('documentos_generados', ['id' => $documento->id, 'es_vigente' => 0]);
+        $this->assertSame(1, DocumentoGenerado::where('expediente_id', 1)->where('tipo', 'OPINION_TECNICA')
+            ->where('es_vigente', true)->count());
+
+        $this->postJson('/api/expedientes/1/validacion', [
+            'resultado' => 'CUMPLE',
+            'checklist' => [
+                'revista_indexada' => 'cumple', 'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'cumple', 'carta_aceptacion' => 'aceptada',
+                'declaracion_jurada' => 'verificada',
+            ],
+            'observacion' => 'Se recibió la aceptación oficial de la revista.',
+        ])->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
+        $this->assertDatabaseHas('documentos_generados', ['id' => $documento->id, 'es_vigente' => 0]);
+        DB::table('docentes')->where('id', 1)->update(['genero' => 'FEMENINO']);
+        DB::table('expedientes')->where('id', 1)->update(['grado' => 'Dra.']);
+        $this->actingAs($secretaria);
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())->assertStatus(409);
+        $this->actingAs($usuario);
+
+        $this->postJson('/api/expedientes/1/opinion-tecnica', [
+            'numero' => 93, 'fecha' => '2026-11-27', 'serie' => 'FLC-VRIN-UNAMBA',
+            'denominacion_anio' => 'Año de prueba', 'saludo_destinatario' => 'Señor:',
+            'destinatario' => 'Destinatario', 'cargo_destinatario' => 'Vicerrector',
+            'firmante' => 'Firmante', 'cargo_firmante' => 'Especialista',
+        ])->assertCreated()->assertJsonPath('carta.tipo', 'FAVORABLE')
+            ->assertJsonPath('documento.version', 3);
+        $segundaCarta = DocumentoGenerado::where('expediente_id', 1)->where('tipo', 'OPINION_TECNICA')
+            ->where('es_vigente', true)->firstOrFail();
+        $this->assertSame('la', $segundaCarta->datos['genero_docente']);
+        $this->assertStringContainsString('Solicitud presentada por la Dra. Docente Prueba Ejemplo',
+            $this->textoDocumentoWord(File::get(storage_path('app/'.$segundaCarta->docx_path))));
+        $this->assertDatabaseHas('cartas_opinion_tecnica', [
+            'expediente_id' => 1, 'numero' => 91, 'es_vigente' => 0,
+        ]);
+        $this->assertDatabaseHas('cartas_opinion_tecnica', [
+            'expediente_id' => 1, 'numero' => 92, 'es_vigente' => 0,
+        ]);
+        $this->assertDatabaseHas('cartas_opinion_tecnica', [
+            'expediente_id' => 1, 'numero' => 93, 'es_vigente' => 1,
+        ]);
+        $this->actingAs($secretaria);
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())
+            ->assertCreated()->assertJsonPath('estado', 'EN_ESPERA_OPP');
+    }
+
+    public function test_calidad_genera_opinion_no_favorable_y_opp_permanece_bloqueado(): void
+    {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
+        DB::table('expedientes')->where('id', 1)->update(['estado' => 'NO_CUMPLE']);
+        DB::table('validaciones_calidad')->where('expediente_id', 1)->update([
+            'expediente_id' => 1, 'resultado' => 'NO_CUMPLE', 'opinion_tipo' => 'DESFAVORABLE',
+            'checklist' => json_encode([
+                'revista_indexada' => 'no_cumple', 'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'cumple', 'carta_aceptacion' => 'no_cumple',
+                'declaracion_jurada' => 'no_presentada',
+            ]),
+            'observacion' => 'Falta acreditar la indexación de la revista.',
+        ]);
+        $word = new PhpWord;
+        $seccion = $word->addSection();
+        $seccion->addText('${bloque_aceptado}');
+        $seccion->addText('Tengo el agrado de dirigirme a usted para informar que cumple.');
+        $seccion->addText('Al respecto, el artículo científico cuenta con aceptación oficial.');
+        $seccion->addText('Como resultado de la evaluación, se verificó el cumplimiento.');
+        $seccion->addText('De acuerdo con la evaluación realizada, se concluye que cumple.');
+        $seccion->addText('Por lo expuesto, se emite OPINIÓN TÉCNICA FAVORABLE.');
+        $seccion->addText('${/bloque_aceptado}');
+        $seccion->addText('${bloque_condicionado}');
+        $seccion->addText('Opinión condicionada');
+        $seccion->addText('${/bloque_condicionado}');
+        IOFactory::createWriter($word, 'Word2007')->save(storage_path('app/plantillas/opinion-desfavorable.docx'));
+        DB::table('tipos_documento_plantilla')->insert(['id' => 3, 'codigo' => 'OPINION_TECNICA']);
+        DB::table('plantillas')->insert([
+            'id' => 3, 'estado' => 'ACTIVO', 'archivo_path' => 'plantillas/opinion-desfavorable.docx',
+            'tokens' => '[]',
+        ]);
+        DB::table('plantilla_seleccionada')->insert([
+            'modulo' => 'ARTICULOS', 'tipo_documento_id' => 3, 'plantilla_id' => 3,
+        ]);
+        $calidad = new Usuario;
+        $calidad->forceFill(['id' => 1, 'nombres' => 'Calidad', 'apellidos' => 'Prueba']);
+        $calidad->setRelation('rolRef', new Rol(['nombre' => 'Calidad']));
+        $this->actingAs($calidad);
+
+        $this->postJson('/api/expedientes/1/opinion-tecnica', [
+            'numero' => 92, 'fecha' => '2026-11-26', 'serie' => 'FLC-VRIN-UNAMBA',
+            'denominacion_anio' => 'Año de prueba', 'saludo_destinatario' => 'Señor:',
+            'destinatario' => 'Destinatario', 'cargo_destinatario' => 'Vicerrector',
+            'firmante' => 'Firmante', 'cargo_firmante' => 'Especialista',
+        ])->assertCreated()->assertJsonPath('carta.tipo', 'DESFAVORABLE');
+        $documento = DocumentoGenerado::where('expediente_id', 1)->where('tipo', 'OPINION_TECNICA')->firstOrFail();
+        $texto = $this->textoDocumentoWord(File::get(storage_path('app/'.$documento->docx_path)));
+        $this->assertStringContainsString('OPINIÓN TÉCNICA NO FAVORABLE', $texto);
+        $this->assertStringContainsString('Falta acreditar la indexación de la revista.', $texto);
+        $this->assertStringNotContainsString('Opinión condicionada', $texto);
+        $this->assertStringNotContainsString('se verificó el cumplimiento', $texto);
+
+        $secretaria = new Usuario;
+        $secretaria->forceFill(['id' => 2, 'nombres' => 'Secretaría', 'apellidos' => 'Prueba']);
+        $secretaria->setRelation('rolRef', new Rol(['nombre' => 'Secretaría']));
+        $this->actingAs($secretaria);
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())->assertStatus(409);
+        $administrador = new Usuario;
+        $administrador->forceFill(['id' => 3, 'nombres' => 'Administrador', 'apellidos' => 'Prueba']);
+        $administrador->setRelation('rolRef', new Rol(['nombre' => 'Administrador General']));
+        $this->actingAs($administrador);
+        $this->postJson('/api/expedientes/1/carta-vrin', $this->datosCarta())->assertStatus(409);
+        $this->assertDatabaseMissing('cartas_vrin', ['expediente_id' => 1]);
+    }
+
+    public function test_calidad_no_puede_generar_opinion_antes_de_validar(): void
+    {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
+        DB::table('expedientes')->where('id', 1)->update(['estado' => 'EN_REVISION_CALIDAD']);
+        $calidad = new Usuario;
+        $calidad->forceFill(['id' => 1, 'nombres' => 'Calidad', 'apellidos' => 'Prueba']);
+        $calidad->setRelation('rolRef', new Rol(['nombre' => 'Calidad']));
+        $this->actingAs($calidad);
+
+        $this->postJson('/api/expedientes/1/opinion-tecnica', [
+            'numero' => 93, 'fecha' => '2026-11-26', 'serie' => 'FLC-VRIN-UNAMBA',
+            'denominacion_anio' => 'Año de prueba', 'saludo_destinatario' => 'Señor:',
+            'destinatario' => 'Destinatario', 'cargo_destinatario' => 'Vicerrector',
+            'firmante' => 'Firmante', 'cargo_firmante' => 'Especialista',
+        ])->assertStatus(409);
+        $this->assertDatabaseMissing('cartas_opinion_tecnica', ['expediente_id' => 1]);
+    }
+
     public function test_el_paso_dos_guarda_el_registro_docente_faltante_y_lo_usa_en_la_carta(): void
     {
         $datos = $this->datosCarta();
@@ -137,8 +390,9 @@ class GenerarCartaVrinTest extends TestCase
 
     public function test_editar_expediente_validado_requiere_nueva_revision_de_calidad(): void
     {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
         DB::table('expedientes')->where('id', 1)->update(['estado' => 'VALIDADO_CALIDAD']);
-        DB::table('validaciones_calidad')->insert([
+        DB::table('validaciones_calidad')->where('expediente_id', 1)->update([
             'expediente_id' => 1, 'resultado' => 'CUMPLE', 'checklist' => '{}',
         ]);
 
@@ -161,17 +415,18 @@ class GenerarCartaVrinTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.estado', 'EN_REVISION_CALIDAD');
         $this->assertDatabaseHas('expediente_articulos', ['expediente_id' => 1, 'titulo' => 'Artículo corregido']);
-        $this->assertDatabaseCount('validaciones_calidad', 0);
+        $this->assertDatabaseMissing('validaciones_calidad', ['expediente_id' => 1]);
     }
 
     public function test_guardar_sin_cambios_conserva_la_validacion_de_calidad(): void
     {
+        DB::table('cartas_opinion_tecnica')->where('expediente_id', 1)->delete();
         DB::table('expedientes')->where('id', 1)->update([
             'estado' => 'VALIDADO_CALIDAD',
             'carta_docente_registro_numero' => '1392-2026',
             'carta_docente_registro_fecha' => '2026-10-03',
         ]);
-        DB::table('validaciones_calidad')->insert([
+        DB::table('validaciones_calidad')->where('expediente_id', 1)->update([
             'expediente_id' => 1, 'resultado' => 'CUMPLE', 'checklist' => '{}',
         ]);
 
@@ -190,7 +445,7 @@ class GenerarCartaVrinTest extends TestCase
             'documentos_completos' => true,
         ])->assertOk()->assertJsonPath('data.estado', 'VALIDADO_CALIDAD');
 
-        $this->assertDatabaseCount('validaciones_calidad', 1);
+        $this->assertDatabaseHas('validaciones_calidad', ['expediente_id' => 1, 'resultado' => 'CUMPLE']);
     }
 
     public function test_la_plantilla_opp_v2_reemplaza_todas_las_referencias_en_la_vista_previa(): void
@@ -198,8 +453,9 @@ class GenerarCartaVrinTest extends TestCase
         $ruta = storage_path('app/plantillas/carta-opp-v2.docx');
         File::copy(resource_path('plantillas/plantilla_carta_opp_v2.docx'), $ruta);
         $tokens = app(TokenParserService::class)->extraer($ruta);
-        $this->assertCount(19, $tokens);
+        $this->assertCount(18, $tokens);
         $this->assertContains('ANIO', $tokens);
+        $this->assertNotContains('CIUDAD', $tokens);
         $this->assertNotContains('ASUNTO_CARTA', $tokens);
         $this->assertNotContains('REGLAMENTO_BASE', $tokens);
         DB::table('plantillas')->where('id', 1)->update([
@@ -211,7 +467,7 @@ class GenerarCartaVrinTest extends TestCase
         unset($sinCalidad['carta_calidad'], $sinCalidad['registro_mp_calidad']);
         $this->postJson('/api/expedientes/1/carta-vrin/preview', $sinCalidad)
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['carta_calidad', 'registro_mp_calidad', 'carta_docente_registro_fecha']);
+            ->assertJsonValidationErrors(['registro_mp_calidad', 'carta_docente_registro_fecha']);
 
         $datos = $this->datosCarta();
         $datos['anio'] = 2027;
@@ -231,11 +487,27 @@ class GenerarCartaVrinTest extends TestCase
         $this->assertStringContainsString('1392-2026', $xml);
         $this->assertStringNotContainsString('1392-2026-2026', $xml);
         $this->assertStringNotContainsString('&lt;&lt;', $xml);
+        $texto = html_entity_decode(strip_tags($xml), ENT_QUOTES | ENT_XML1, 'UTF-8');
+        $this->assertStringContainsString('Tamburco,', $texto);
+        $this->assertStringNotContainsString('Abancay,', $texto);
 
         $generada = $this->postJson('/api/expedientes/1/carta-vrin', $datos)->assertCreated();
         $documento = DocumentoGenerado::findOrFail($generada->json('documento_generado.id'));
         $this->assertSame('2026', $documento->datos['ANIO']);
         $this->assertSame('1392', $documento->datos['REGISTRO_MESA_PARTES']);
+    }
+
+    public function test_la_carta_usa_tamburco_como_ciudad_predeterminada(): void
+    {
+        $datos = $this->datosCarta();
+        unset($datos['ciudad']);
+
+        $this->postJson('/api/expedientes/1/carta-vrin', $datos)->assertCreated();
+
+        $this->assertDatabaseHas('cartas_vrin', [
+            'expediente_id' => 1,
+            'ciudad' => 'Tamburco',
+        ]);
     }
 
     public function test_la_carta_usa_de_la_para_una_docente_y_lo_muestra_en_la_vista_previa(): void
@@ -665,6 +937,17 @@ class GenerarCartaVrinTest extends TestCase
         $word = new PhpWord;
         $word->addSection()->addText('Carta <<NUMERO_CARTA_VRIN>> / Registro <<REGISTRO_MESA_PARTES>> / <<ASUNTO_CARTA>> / <<FECHA_ACEPTACION>> / <<GENERO>> docente');
         IOFactory::createWriter($word, 'Word2007')->save(storage_path('app/plantillas/carta.docx'));
+        foreach ([1, 2] as $id) {
+            DB::table('cartas_opinion_tecnica')->insert([
+                'expediente_id' => $id, 'codigo' => '015-2026-CALIDAD',
+                'tipo' => 'FAVORABLE', 'numero' => 15, 'anio' => 2026,
+                'fecha' => '2026-10-09', 'serie' => 'CALIDAD',
+            ]);
+            DB::table('validaciones_calidad')->insert([
+                'expediente_id' => $id, 'resultado' => 'CUMPLE',
+                'opinion_tipo' => 'FAVORABLE', 'checklist' => '{}',
+            ]);
+        }
         DB::table('tipos_documento_plantilla')->insert(['id' => 1, 'codigo' => 'CARTA']);
         DB::table('plantillas')->insert([
             'id' => 1, 'estado' => 'ACTIVO', 'archivo_path' => 'plantillas/carta.docx',
@@ -689,16 +972,28 @@ class GenerarCartaVrinTest extends TestCase
                 id INTEGER PRIMARY KEY, docente_id INTEGER, escuela_id INTEGER, grado TEXT, tipo_contrato TEXT,
                 carta_docente_numero TEXT, carta_docente_registro_numero TEXT, carta_docente_registro_fecha TEXT,
                 carta_docente_fecha TEXT, registro_mp_numero TEXT,
-                estado TEXT, etapa_actual INTEGER, documentos_completos INTEGER, resolucion_borrador TEXT,
+                estado TEXT, etapa_actual INTEGER, documentos_completos INTEGER, resolucion_borrador TEXT, cerrado_at TEXT,
                 created_at TEXT, updated_at TEXT, deleted_at TEXT
             );
             CREATE TABLE expediente_articulos (
                 expediente_id INTEGER PRIMARY KEY, titulo TEXT, revista TEXT,
-                base_indexadora TEXT, cuartil TEXT, monto_solicitado NUMERIC, doi TEXT, fecha_aceptacion TEXT, updated_at TEXT
+                base_indexadora TEXT, bases_indexadoras TEXT, cuartil TEXT, monto_solicitado NUMERIC, doi TEXT, fecha_aceptacion TEXT, updated_at TEXT
             );
             CREATE TABLE validaciones_calidad (
-                expediente_id INTEGER PRIMARY KEY, resultado TEXT, checklist TEXT,
+                expediente_id INTEGER PRIMARY KEY, resultado TEXT, opinion_tipo TEXT, checklist TEXT,
+                editorial_revista TEXT, etapa_revision TEXT,
                 observacion TEXT, validado_por INTEGER, validado_at TEXT
+            );
+            CREATE TABLE observaciones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER, etapa INTEGER,
+                origen TEXT, texto TEXT, resuelta_at TEXT, creada_por INTEGER, created_at TEXT
+            );
+            CREATE TABLE cartas_opinion_tecnica (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER, codigo TEXT, tipo TEXT,
+                es_vigente INTEGER DEFAULT 1, numero INTEGER,
+                anio INTEGER, fecha TEXT, serie TEXT, destinatario TEXT, cargo_destinatario TEXT,
+                saludo_destinatario TEXT, firmante TEXT, cargo_firmante TEXT, generado_por INTEGER,
+                created_at TEXT, updated_at TEXT
             );
             CREATE TABLE cartas_vrin (
                 expediente_id INTEGER PRIMARY KEY, numero INTEGER, anio INTEGER, fecha TEXT,

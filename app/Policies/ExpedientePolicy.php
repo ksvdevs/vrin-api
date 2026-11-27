@@ -30,6 +30,11 @@ class ExpedientePolicy
         return $user->rol_codigo === 'CALIDAD';
     }
 
+    public function generarOpinionTecnica(Usuario $user, Expediente $expediente): bool
+    {
+        return $user->rol_codigo === 'CALIDAD';
+    }
+
     // Subsanación de un expediente observado (RN-12).
     public function subsanar(Usuario $user, Expediente $expediente): bool
     {

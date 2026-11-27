@@ -63,7 +63,6 @@ class PlantillaSeleccionController extends Controller
         ]);
 
         $plantilla = Plantilla::findOrFail($datos['plantilla_id']);
-
         if ($plantilla->tipo_documento_id !== (int) $datos['tipo_documento_id']) {
             throw ValidationException::withMessages([
                 'plantilla_id' => 'La plantilla no pertenece al tipo de documento indicado.',

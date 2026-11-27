@@ -27,6 +27,8 @@ class ListaExpedientesTest extends TestCase
             CREATE TABLE expediente_articulos (expediente_id INTEGER PRIMARY KEY, titulo TEXT,
                 base_indexadora TEXT, cuartil TEXT);
             CREATE TABLE cartas_vrin (expediente_id INTEGER PRIMARY KEY, deleted_at TEXT);
+            CREATE TABLE cartas_opinion_tecnica (id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER, tipo TEXT, codigo TEXT, es_vigente INTEGER DEFAULT 1, updated_at TEXT);
+            CREATE TABLE validaciones_calidad (expediente_id INTEGER PRIMARY KEY, resultado TEXT, opinion_tipo TEXT);
             CREATE TABLE documentos_generados (id INTEGER PRIMARY KEY, expediente_id INTEGER,
                 tipo TEXT, deleted_at TEXT);
             SQL);
@@ -76,6 +78,26 @@ class ListaExpedientesTest extends TestCase
         $this->getJson('/api/expedientes?periodo=2026&estado=EN_ESPERA_OPP&busqueda=Mario&desde=2026-10-01&hasta=2026-10-03')
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', 2);
         $this->getJson('/api/expedientes?periodo=2025&estado=EN_ESPERA_OPP')->assertOk()->assertJsonPath('meta.total', 0);
+    }
+
+    public function test_filtra_por_validacion_pendiente_o_validada_en_todas_las_paginas(): void
+    {
+        DB::table('validaciones_calidad')->insert([
+            ['expediente_id' => 1, 'resultado' => 'NO_CUMPLE', 'opinion_tipo' => 'DESFAVORABLE'],
+            ['expediente_id' => 2, 'resultado' => 'CUMPLE', 'opinion_tipo' => 'FAVORABLE'],
+        ]);
+
+        $this->getJson('/api/expedientes?validacion=VALIDADO')
+            ->assertOk()->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('data.0.estado_validacion', 'VALIDADO')
+            ->assertJsonPath('data.1.estado_validacion', 'VALIDADO');
+        $this->getJson('/api/expedientes?validacion=PENDIENTE')
+            ->assertOk()->assertJsonPath('meta.total', 5)
+            ->assertJsonPath('data.0.estado_validacion', 'PENDIENTE');
+        $this->getJson('/api/expedientes?validacion=VALIDADO&estado=EN_ESPERA_OPP')
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', 2);
+        $this->getJson('/api/expedientes?validacion=OTRO')
+            ->assertUnprocessable()->assertJsonValidationErrors('validacion');
     }
 
     public function test_conserva_la_busqueda_y_el_nombre_del_docente_dado_de_baja(): void

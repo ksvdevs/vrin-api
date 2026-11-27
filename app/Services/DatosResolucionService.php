@@ -34,7 +34,7 @@ class DatosResolucionService
             'CARTA_DOCENTE' => 'CARTA N° '.$expediente->carta_docente_numero,
             'FECHA_CARTA_DOCENTE' => $this->fechaLarga($expediente->carta_docente_fecha),
             'REVISTA' => $articulo->revista,
-            'BASE_DATOS' => $articulo->base_indexadora,
+            'BASE_DATOS' => implode(', ', $articulo->bases_indexadoras),
             'CUARTIL' => $articulo->cuartil,
             'MONTO_TOTAL_SOLICITADO' => number_format((float) $articulo->monto_solicitado, 2, '.', ','),
             'META' => $opp->meta_presupuestal,

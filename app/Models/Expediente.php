@@ -85,6 +85,16 @@ class Expediente extends Model
         return $this->hasOne(ValidacionCalidad::class, 'expediente_id');
     }
 
+    public function opinionTecnica()
+    {
+        return $this->hasOne(CartaOpinionTecnica::class, 'expediente_id')->where('es_vigente', true);
+    }
+
+    public function opinionesTecnicas()
+    {
+        return $this->hasMany(CartaOpinionTecnica::class, 'expediente_id');
+    }
+
     public function cartaVrin()
     {
         return $this->hasOne(CartaVrin::class, 'expediente_id');
@@ -123,16 +133,5 @@ class Expediente extends Model
     public function auditoria()
     {
         return $this->hasMany(Auditoria::class, 'expediente_id');
-    }
-
-    public function ultimoMotivoReevaluacion(): ?string
-    {
-        $ultimaValidacion = $this->auditoria()
-            ->where('accion', 'expediente.validacion_calidad')
-            ->orderByDesc('id')
-            ->first();
-        $motivo = data_get($ultimaValidacion?->despues, 'motivo_correccion');
-
-        return is_string($motivo) && trim($motivo) !== '' ? $motivo : null;
     }
 }

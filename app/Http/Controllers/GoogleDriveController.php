@@ -47,10 +47,11 @@ class GoogleDriveController extends Controller
             ->header('Content-Type', 'text/plain; charset=UTF-8');
     }
 
-    public function upload(Expediente $expediente, DocumentoGenerado $documentoGenerado, GoogleDriveService $drive): JsonResponse
+    public function upload(Request $request, Expediente $expediente, DocumentoGenerado $documentoGenerado, GoogleDriveService $drive): JsonResponse
     {
         $this->authorize('view', $expediente);
         abort_unless($documentoGenerado->expediente_id === $expediente->id, 404);
+        abort_if($request->user()->rol_codigo === 'CALIDAD' || $documentoGenerado->tipo === 'OPINION_TECNICA', 403, 'Calidad trabaja sin Drive; sus documentos se descargan directamente.');
 
         return response()->json($drive->upload($documentoGenerado));
     }

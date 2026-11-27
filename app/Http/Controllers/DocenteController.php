@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\DocenteRequest;
 use App\Models\Docente;
 use App\Models\DocenteHistorico;
+use App\Support\NombreDocente;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
@@ -133,9 +134,9 @@ class DocenteController extends Controller
         return response()->json([
             'registrado' => false,
             'datos' => [
-                'nombres' => trim($nombres),
-                'apellido_paterno' => trim($apellidoPaterno),
-                'apellido_materno' => trim((string) $respuesta->json('apellidoMaterno', '')),
+                'nombres' => NombreDocente::normalizar($nombres),
+                'apellido_paterno' => NombreDocente::normalizar($apellidoPaterno),
+                'apellido_materno' => NombreDocente::normalizar((string) $respuesta->json('apellidoMaterno', '')),
             ],
         ]);
     }

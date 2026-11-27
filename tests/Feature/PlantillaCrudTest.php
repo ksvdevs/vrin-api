@@ -367,4 +367,30 @@ class PlantillaCrudTest extends TestCase
         $this->postJson('/api/plantillas', [])->assertForbidden();
         $this->postJson('/api/plantilla-seleccion', [])->assertForbidden();
     }
+
+    public function test_calidad_no_puede_acceder_a_ningun_endpoint_del_gestor_de_plantillas(): void
+    {
+        DB::table('tipos_documento_plantilla')->insert([
+            'id' => 3, 'codigo' => 'OPINION_TECNICA', 'nombre' => 'Opinión técnica', 'activo' => 1,
+        ]);
+        DB::table('plantillas')->insert([
+            'id' => 1, 'codigo' => 'PLA-0001', 'nombre' => 'Opinión técnica',
+            'modulo' => 'ARTICULOS', 'tipo_documento_id' => 3, 'familia_id' => 1,
+            'version' => 1, 'estado' => 'ACTIVO', 'tokens' => '[]',
+        ]);
+
+        $usuario = new Usuario;
+        $usuario->forceFill(['id' => 2]);
+        $usuario->setRelation('rolRef', new Rol(['nombre' => 'Calidad']));
+        $this->actingAs($usuario);
+
+        $this->getJson('/api/plantillas')->assertForbidden();
+        $this->getJson('/api/plantillas/tipos')->assertForbidden();
+        $this->getJson('/api/plantillas/1/versiones')->assertForbidden();
+        $this->postJson('/api/plantillas', [])->assertForbidden();
+        $this->patchJson('/api/plantillas/1', ['nombre' => 'Otra opinión'])->assertForbidden();
+        $this->deleteJson('/api/plantillas/1')->assertForbidden();
+        $this->getJson('/api/plantilla-seleccion')->assertForbidden();
+        $this->postJson('/api/plantilla-seleccion', [])->assertForbidden();
+    }
 }

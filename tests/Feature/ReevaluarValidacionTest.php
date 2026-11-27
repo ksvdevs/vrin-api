@@ -19,12 +19,13 @@ class ReevaluarValidacionTest extends TestCase
         DB::unprepared(<<<'SQL'
             CREATE TABLE expedientes (id INTEGER PRIMARY KEY, estado TEXT, etapa_actual INTEGER,
                 documentos_completos INTEGER, cerrado_at TEXT, updated_at TEXT, deleted_at TEXT);
-            CREATE TABLE validaciones_calidad (expediente_id INTEGER PRIMARY KEY, resultado TEXT,
-                checklist TEXT, observacion TEXT, validado_por INTEGER, validado_at TEXT);
+            CREATE TABLE validaciones_calidad (expediente_id INTEGER PRIMARY KEY, resultado TEXT, opinion_tipo TEXT,
+                checklist TEXT, editorial_revista TEXT, etapa_revision TEXT, observacion TEXT, validado_por INTEGER, validado_at TEXT);
             CREATE TABLE observaciones (id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER,
                 etapa INTEGER, origen TEXT, texto TEXT, resuelta_at TEXT, creada_por INTEGER, created_at TEXT);
             CREATE TABLE cartas_vrin (expediente_id INTEGER PRIMARY KEY);
-            CREATE TABLE documentos_generados (id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER, tipo TEXT);
+            CREATE TABLE cartas_opinion_tecnica (id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER, tipo TEXT, codigo TEXT, es_vigente INTEGER DEFAULT 1, updated_at TEXT);
+            CREATE TABLE documentos_generados (id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER, tipo TEXT, es_vigente INTEGER DEFAULT 1);
             CREATE TABLE auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, expediente_id INTEGER,
                 usuario_id INTEGER, accion TEXT, entidad TEXT, entidad_id INTEGER,
                 antes TEXT, despues TEXT, ip TEXT, created_at TEXT);
@@ -57,23 +58,46 @@ class ReevaluarValidacionTest extends TestCase
         $this->postJson('/api/expedientes/1/validacion', [
             'resultado' => 'CUMPLE',
             'checklist' => [
-                'carta_aceptacion' => true,
-                'docente_ordinario_contratado' => true,
-                'afiliacion_universidad' => true,
+                'revista_indexada' => 'cumple',
+                'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'cumple',
+                'carta_aceptacion' => 'aceptada',
+                'declaracion_jurada' => 'verificada',
             ],
-            'motivo_correccion' => 'Se evaluó incorrectamente la carta de aceptación.',
+            'observacion' => 'Sí cumple con el Anexo 2.',
         ])->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
 
         $this->assertDatabaseHas('validaciones_calidad', ['expediente_id' => 1, 'resultado' => 'CUMPLE']);
+        $this->assertDatabaseHas('validaciones_calidad', ['expediente_id' => 1, 'observacion' => 'Sí cumple con el Anexo 2.']);
         $this->assertNotNull(DB::table('observaciones')->where('expediente_id', 1)->value('resuelta_at'));
         $this->assertSame(1, DB::table('auditoria')->where('accion', 'expediente.validacion_calidad')->count());
         $auditoria = DB::table('auditoria')->where('accion', 'expediente.validacion_calidad')->first();
         $this->assertSame('NO_CUMPLE', json_decode($auditoria->antes, true)['resultado']);
-        $this->assertSame('Se evaluó incorrectamente la carta de aceptación.', json_decode($auditoria->despues, true)['motivo_correccion']);
-        $this->assertSame(
-            'Se evaluó incorrectamente la carta de aceptación.',
-            Expediente::findOrFail(1)->ultimoMotivoReevaluacion(),
-        );
+        $this->assertArrayNotHasKey('motivo_correccion', json_decode($auditoria->despues, true));
+    }
+
+    public function test_reevaluar_despues_de_carta_calidad_conserva_historial_y_deja_sin_carta_vigente(): void
+    {
+        DB::table('cartas_opinion_tecnica')->insert([
+            'expediente_id' => 1, 'tipo' => 'DESFAVORABLE', 'codigo' => '051-2026-CALIDAD',
+        ]);
+        DB::table('documentos_generados')->insert([
+            'expediente_id' => 1, 'tipo' => 'OPINION_TECNICA',
+        ]);
+
+        $this->postJson('/api/expedientes/1/validacion', $this->datosValidacion('El docente presentó la carta de aceptación faltante.'))
+            ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
+
+        $this->assertDatabaseHas('cartas_opinion_tecnica', [
+            'expediente_id' => 1, 'codigo' => '051-2026-CALIDAD', 'es_vigente' => 0,
+        ]);
+        $this->assertDatabaseHas('documentos_generados', [
+            'expediente_id' => 1, 'tipo' => 'OPINION_TECNICA', 'es_vigente' => 0,
+        ]);
+        $this->assertNull(Expediente::findOrFail(1)->opinionTecnica);
+        $this->assertDatabaseHas('validaciones_calidad', [
+            'expediente_id' => 1, 'opinion_tipo' => 'FAVORABLE', 'observacion' => 'El docente presentó la carta de aceptación faltante.',
+        ]);
     }
 
     public function test_calidad_corrige_cumple_a_no_cumple_y_registra_la_nueva_observacion(): void
@@ -81,38 +105,41 @@ class ReevaluarValidacionTest extends TestCase
         $this->postJson('/api/expedientes/2/validacion', [
             'resultado' => 'NO_CUMPLE',
             'checklist' => [
-                'carta_aceptacion' => true,
-                'docente_ordinario_contratado' => true,
-                'afiliacion_universidad' => false,
+                'revista_indexada' => 'cumple',
+                'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'no_cumple',
+                'carta_aceptacion' => 'aceptada',
+                'declaracion_jurada' => 'verificada',
             ],
             'observacion' => 'El artículo no declara afiliación a la universidad.',
-            'motivo_correccion' => 'Se marcó afiliación conforme por error.',
         ])->assertOk()->assertJsonPath('estado', 'NO_CUMPLE');
 
         $this->assertDatabaseHas('validaciones_calidad', ['expediente_id' => 2, 'resultado' => 'NO_CUMPLE']);
         $this->assertSame(1, DB::table('observaciones')->where('expediente_id', 2)->whereNull('resuelta_at')->count());
     }
 
-    public function test_el_ultimo_motivo_se_actualiza_en_cada_reevaluacion(): void
+    public function test_la_observacion_se_actualiza_en_cada_reevaluacion(): void
     {
         $primera = $this->datosValidacion('Se corrigió la revisión de la carta de aceptación.');
         $this->postJson('/api/expedientes/1/validacion', $primera)
             ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
+        $this->assertDatabaseHas('validaciones_calidad', [
+            'expediente_id' => 1, 'resultado' => 'CUMPLE', 'observacion' => 'Se corrigió la revisión de la carta de aceptación.',
+        ]);
 
         $segunda = $this->datosValidacion('Se corrigió nuevamente la revisión de afiliación.');
         $segunda['resultado'] = 'NO_CUMPLE';
-        $segunda['checklist']['afiliacion_universidad'] = false;
+        $segunda['checklist']['afiliacion_universidad'] = 'no_cumple';
         $segunda['observacion'] = 'Falta acreditar la afiliación.';
         $this->postJson('/api/expedientes/1/validacion', $segunda)
             ->assertOk()->assertJsonPath('estado', 'NO_CUMPLE');
 
-        $this->assertSame(
-            'Se corrigió nuevamente la revisión de afiliación.',
-            Expediente::findOrFail(1)->ultimoMotivoReevaluacion(),
-        );
+        $this->assertDatabaseHas('validaciones_calidad', [
+            'expediente_id' => 1, 'resultado' => 'NO_CUMPLE', 'observacion' => 'Falta acreditar la afiliación.',
+        ]);
     }
 
-    public function test_exige_calidad_motivo_y_ausencia_de_carta(): void
+    public function test_exige_calidad_y_ausencia_de_carta(): void
     {
         $this->actingAs($this->usuario(1, 'Administrador General'));
         $this->postJson('/api/expedientes/1/validacion', $this->datosValidacion('Se corrigió la evaluación anterior.'))
@@ -120,9 +147,7 @@ class ReevaluarValidacionTest extends TestCase
 
         $this->actingAs($this->usuario(2, 'Calidad'));
         $this->postJson('/api/expedientes/1/validacion', $this->datosValidacion())
-            ->assertUnprocessable()->assertJsonValidationErrors('motivo_correccion');
-        $this->postJson('/api/expedientes/1/validacion', $this->datosValidacion('Error'))
-            ->assertUnprocessable()->assertJsonValidationErrors('motivo_correccion');
+            ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
         $this->postJson('/api/expedientes/3/validacion', $this->datosValidacion('Se corrigió la evaluación anterior.'))
             ->assertStatus(409);
 
@@ -143,51 +168,104 @@ class ReevaluarValidacionTest extends TestCase
             ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
     }
 
-    public function test_exige_observacion_si_algun_requisito_no_cumple(): void
+    public function test_los_cinco_requisitos_y_la_editorial_se_guardan_y_los_pendientes_no_se_aprueban(): void
+    {
+        $datos = [
+            'resultado' => 'CUMPLE',
+            'editorial_revista' => 'Elsevier',
+            'checklist' => [
+                'revista_indexada' => 'cumple',
+                'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'cumple',
+                'carta_aceptacion' => 'aceptada',
+                'declaracion_jurada' => 'verificada',
+            ],
+        ];
+
+        $pendiente = $datos;
+        $pendiente['checklist']['declaracion_jurada'] = 'pendiente';
+        $this->postJson('/api/expedientes/4/validacion', $pendiente)
+            ->assertUnprocessable()->assertJsonValidationErrors('checklist.declaracion_jurada');
+
+        $sinDeclaracion = $datos;
+        unset($sinDeclaracion['checklist']['declaracion_jurada']);
+        $this->postJson('/api/expedientes/4/validacion', $sinDeclaracion)
+            ->assertUnprocessable()->assertJsonValidationErrors('checklist.declaracion_jurada');
+
+        $this->postJson('/api/expedientes/4/validacion', $datos)
+            ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
+        $this->assertDatabaseHas('validaciones_calidad', [
+            'expediente_id' => 4,
+            'editorial_revista' => 'Elsevier',
+        ]);
+        $this->assertSame($datos['checklist'], json_decode(DB::table('validaciones_calidad')->where('expediente_id', 4)->value('checklist'), true));
+    }
+
+    public function test_articulo_en_revision_produce_opinion_favorable_condicionada(): void
+    {
+        $datos = [
+            'resultado' => 'CUMPLE',
+            'etapa_revision' => 'proceso de levantamiento de observaciones',
+            'checklist' => [
+                'revista_indexada' => 'cumple',
+                'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'cumple',
+                'carta_aceptacion' => 'en_revision',
+                'declaracion_jurada' => 'verificada',
+            ],
+        ];
+
+        $sinEtapa = $datos;
+        unset($sinEtapa['etapa_revision']);
+        $this->postJson('/api/expedientes/4/validacion', $sinEtapa)
+            ->assertUnprocessable()->assertJsonValidationErrors('etapa_revision');
+
+        $this->postJson('/api/expedientes/4/validacion', $datos)
+            ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
+        $this->assertDatabaseHas('validaciones_calidad', [
+            'expediente_id' => 4,
+            'opinion_tipo' => 'FAVORABLE_CONDICIONADA',
+        ]);
+    }
+
+    public function test_observacion_es_opcional_incluso_si_no_cumple(): void
     {
         $datos = $this->datosValidacion();
         $datos['resultado'] = 'NO_CUMPLE';
-        $datos['checklist']['afiliacion_universidad'] = false;
+        $datos['checklist']['afiliacion_universidad'] = 'no_cumple';
 
         $this->postJson('/api/expedientes/4/validacion', $datos)
-            ->assertUnprocessable()->assertJsonValidationErrors('observacion');
-
-        $datos['observacion'] = '   ';
-        $this->postJson('/api/expedientes/4/validacion', $datos)
-            ->assertUnprocessable()->assertJsonValidationErrors('observacion');
+            ->assertOk()->assertJsonPath('estado', 'NO_CUMPLE');
 
         $datos['observacion'] = 'El artículo no declara afiliación a la universidad.';
         $this->postJson('/api/expedientes/4/validacion', $datos)
             ->assertOk()->assertJsonPath('estado', 'NO_CUMPLE');
     }
 
-    public function test_observacion_marca_no_cumple_aunque_todo_el_checklist_cumpla(): void
+    public function test_observacion_opcional_no_cambia_el_resultado_del_checklist(): void
     {
         $datos = $this->datosValidacion();
-        $datos['observacion'] = 'Falta firma del docente.';
+        $datos['observacion'] = 'Sí cumple con el Anexo 2.';
 
         $this->postJson('/api/expedientes/4/validacion', $datos)
-            ->assertUnprocessable()->assertJsonValidationErrors('resultado');
+            ->assertOk()->assertJsonPath('estado', 'VALIDADO_CALIDAD');
 
         $datos['resultado'] = 'NO_CUMPLE';
         $this->postJson('/api/expedientes/4/validacion', $datos)
-            ->assertOk()->assertJsonPath('estado', 'NO_CUMPLE');
+            ->assertUnprocessable()->assertJsonValidationErrors('resultado');
 
         $this->assertDatabaseHas('validaciones_calidad', [
             'expediente_id' => 4,
-            'resultado' => 'NO_CUMPLE',
-            'observacion' => 'Falta firma del docente.',
+            'resultado' => 'CUMPLE',
+            'observacion' => 'Sí cumple con el Anexo 2.',
         ]);
-        $this->assertDatabaseHas('observaciones', [
-            'expediente_id' => 4,
-            'texto' => 'Falta firma del docente.',
-        ]);
+        $this->assertDatabaseCount('observaciones', 1);
     }
 
     public function test_rechaza_un_resultado_que_contradice_el_checklist(): void
     {
         $datos = $this->datosValidacion('Se corrigió la evaluación anterior.');
-        $datos['checklist']['carta_aceptacion'] = false;
+        $datos['checklist']['carta_aceptacion'] = 'no_cumple';
 
         $this->postJson('/api/expedientes/1/validacion', $datos)
             ->assertUnprocessable()->assertJsonValidationErrors('resultado');
@@ -213,18 +291,20 @@ class ReevaluarValidacionTest extends TestCase
         $this->assertSame([], $workflow->transicionesDisponibles(Expediente::findOrFail(2), $calidad));
     }
 
-    private function datosValidacion(?string $motivo = null): array
+    private function datosValidacion(?string $observacion = null): array
     {
         $datos = [
             'resultado' => 'CUMPLE',
             'checklist' => [
-                'carta_aceptacion' => true,
-                'docente_ordinario_contratado' => true,
-                'afiliacion_universidad' => true,
+                'revista_indexada' => 'cumple',
+                'alcance_reglamento' => 'cumple',
+                'afiliacion_universidad' => 'cumple',
+                'carta_aceptacion' => 'aceptada',
+                'declaracion_jurada' => 'verificada',
             ],
         ];
-        if ($motivo !== null) {
-            $datos['motivo_correccion'] = $motivo;
+        if ($observacion !== null) {
+            $datos['observacion'] = $observacion;
         }
 
         return $datos;
