@@ -203,10 +203,6 @@ class ExpedienteWorkflow
                 continue;
             }
 
-            if ($meta['ejecutor'] === 'carta_vrin' && ! $this->tieneValidacionFavorable($expediente)) {
-                continue;
-            }
-
             $disponibles[] = [
                 'destino' => $destino,
                 'accion' => $meta['accion'] !== null
@@ -252,8 +248,13 @@ class ExpedienteWorkflow
 
     public function verificarValidacionParaCarta(Expediente $expediente): void
     {
-        if (! $this->tieneValidacionFavorable($expediente)) {
-            throw new DomainException('Calidad debe generar una carta de opinión favorable antes de la carta a OPP.');
+        $puedeGenerarInicial = $expediente->estado === 'VALIDADO_CALIDAD';
+        $puedeEditarVersion = in_array($expediente->estado, ['EN_ESPERA_OPP', 'DISPONIBILIDAD_CONFIRMADA', 'RESOLUCION_EMITIDA'], true)
+            && $expediente->cartaVrin()->exists();
+
+        if ((! $puedeGenerarInicial && ! $puedeEditarVersion)
+            || $expediente->validacionCalidad?->resultado !== 'CUMPLE') {
+            throw new DomainException('El expediente debe estar validado por Calidad para generar la carta a OPP.');
         }
     }
 
