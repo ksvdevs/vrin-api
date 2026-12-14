@@ -35,6 +35,11 @@ class DatosResolucionService
             // Entregar solo el número evita «Carta CARTA N° N°…».
             'CARTA_DOCENTE' => $this->numeroCartaDocente($expediente->carta_docente_numero),
             'GENERO_DOCENTE' => $docente->genero,
+            'GENEROV2' => match ($docente->genero) {
+                'FEMENINO' => 'la',
+                'MASCULINO' => 'el',
+                default => 'la',
+            },
             'FECHA_CARTA_DOCENTE' => $this->fechaLarga($expediente->carta_docente_fecha),
             'REVISTA' => $articulo->revista,
             'BASE_DATOS' => implode(', ', $articulo->bases_indexadoras),

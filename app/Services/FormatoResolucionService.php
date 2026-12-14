@@ -51,9 +51,18 @@ class FormatoResolucionService
                         default => 'la docente',
                     };
                     $corregido = preg_replace_callback(
-                        '/(de fecha\\s+.+?)(?:\\s+de)?(?:,?\\s+)(?:el docente|la docente|la persona docente)/iu',
+                        '/(de fecha\\s+[^,;]*?\\b[0-9]{4})(?:,?\\s+)(?:(?:de\\s+)?(?:el|la)|del)\\s+(?:persona\\s+)?docente/iu',
                         fn (array $coincidencia): string => rtrim($coincidencia[1], ', ').', '.$sujeto,
                         $texto
+                    );
+                    $corregido = preg_replace_callback(
+                        '/a favor,?\\s+(?:el|la)\\s+(?:persona\\s+)?docente/iu',
+                        fn (): string => match ($datos['GENERO_DOCENTE'] ?? null) {
+                            'MASCULINO' => 'a favor del docente',
+                            'OTRO' => 'a favor de la persona docente',
+                            default => 'a favor de la docente',
+                        },
+                        is_string($corregido) ? $corregido : $texto
                     );
                     if (is_string($corregido) && $corregido !== $texto) {
                         $this->reemplazarTextoDelParrafo($xpath, $parrafo, $corregido);

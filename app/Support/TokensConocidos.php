@@ -58,6 +58,7 @@ final class TokensConocidos
         'TITULO_ARTICULO',
         'GRADO',
         'GENERO',
+        'GENEROV2',
         'NOMBRES',
         'APELLIDO_PATERNO',
         'APELLIDO_MATERNO',
