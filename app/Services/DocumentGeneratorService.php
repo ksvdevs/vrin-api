@@ -242,7 +242,13 @@ class DocumentGeneratorService
             'NOMBRES' => $expediente->docente?->nombres,
             'APELLIDO_PATERNO' => $expediente->docente?->apellido_paterno,
             'APELLIDO_MATERNO' => $expediente->docente?->apellido_materno ?? '',
-            'CARTA_DOCENTE' => 'CARTA N° '.$expediente->carta_docente_numero,
+            // El dato puede venir como «N°29-…» o «CARTA N°29-…».
+            // La plantilla ya aporta «CARTA N°», así evitamos duplicarlo.
+            'CARTA_DOCENTE' => 'CARTA N° '.preg_replace(
+                '/^(?:CARTA\s*)?N[°º.]?\s*/iu',
+                '',
+                trim((string) $expediente->carta_docente_numero)
+            ),
             'FECHA_CARTA_DOCENTE' => $expediente->carta_docente_fecha?->format('d/m/Y'),
             'TITULO_ARTICULO' => $articulo?->titulo,
             'REVISTA' => $articulo?->revista,
@@ -256,7 +262,18 @@ class DocumentGeneratorService
             'REGLAMENTO_BASE' => config('vrin.reglamento_base'),
         ];
 
-        return array_merge($mapa, $datosExtra);
+        $mapa = array_merge($mapa, $datosExtra);
+
+        if (isset($mapa['CARTA_CALIDAD']) && trim((string) $mapa['CARTA_CALIDAD']) !== '') {
+            $numeroCalidad = preg_replace(
+                '/^(?:CARTA\s*)?N[°º.]?\s*/iu',
+                '',
+                trim((string) $mapa['CARTA_CALIDAD'])
+            );
+            $mapa['CARTA_CALIDAD'] = 'CARTA N° '.trim((string) $numeroCalidad);
+        }
+
+        return $mapa;
     }
 
     private function generarCodigoVerificacion(): string

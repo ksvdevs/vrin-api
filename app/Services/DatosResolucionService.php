@@ -31,7 +31,10 @@ class DatosResolucionService
             'FECHA_CARTA_OPP' => $this->fechaLarga($opp->carta_fecha),
             'CARTA_ESPECIALISTA_INVESTIGACION' => $cartaEspecialistaInvestigacion,
             'FECHA_CARTA_ESPECIALISTA_INVESTIGACION' => $this->fechaLarga($fechaCartaEspecialistaInvestigacion),
-            'CARTA_DOCENTE' => 'CARTA N° '.$expediente->carta_docente_numero,
+            // Las plantillas ya incluyen «Carta»/«carta» antes del token.
+            // Entregar solo el número evita «Carta CARTA N° N°…».
+            'CARTA_DOCENTE' => $this->numeroCartaDocente($expediente->carta_docente_numero),
+            'GENERO_DOCENTE' => $docente->genero,
             'FECHA_CARTA_DOCENTE' => $this->fechaLarga($expediente->carta_docente_fecha),
             'REVISTA' => $articulo->revista,
             'BASE_DATOS' => implode(', ', $articulo->bases_indexadoras),
@@ -49,5 +52,12 @@ class DatosResolucionService
     private function fechaLarga(Carbon|string $fecha): string
     {
         return Carbon::parse($fecha)->locale('es')->translatedFormat('j \\d\\e F \\d\\e\\l Y');
+    }
+
+    private function numeroCartaDocente(string $valor): string
+    {
+        $numero = trim(preg_replace('/^CARTA\s*/iu', '', trim($valor)) ?? $valor);
+
+        return preg_match('/^N[°º.]/iu', $numero) === 1 ? $numero : 'N°'.$numero;
     }
 }

@@ -44,6 +44,23 @@ class FormatoResolucionService
 
             foreach ($xpath->query('//w:body/w:p') as $parrafo) {
                 $texto = $this->textoDelParrafo($xpath, $parrafo);
+                if (str_starts_with($texto, 'Que, mediante')) {
+                    $sujeto = match ($datos['GENERO_DOCENTE'] ?? null) {
+                        'MASCULINO' => 'el docente',
+                        'OTRO' => 'la persona docente',
+                        default => 'la docente',
+                    };
+                    $corregido = preg_replace_callback(
+                        '/(de fecha\\s+.+?)(?:\\s+de)?(?:,?\\s+)(?:el docente|la docente|la persona docente)/iu',
+                        fn (array $coincidencia): string => rtrim($coincidencia[1], ', ').', '.$sujeto,
+                        $texto
+                    );
+                    if (is_string($corregido) && $corregido !== $texto) {
+                        $this->reemplazarTextoDelParrafo($xpath, $parrafo, $corregido);
+                        $texto = $corregido;
+                        $cambio = true;
+                    }
+                }
                 if (str_starts_with($texto, 'El expediente') && $nombreDocente !== '') {
                     $cambio = $this->resaltar($documento, $xpath, $parrafo, $nombreDocente) || $cambio;
                 } elseif (str_contains($texto, 'ARTICULO PRIMERO') && str_contains($texto, 'APROBAR') && $tituloArticulo !== '') {
@@ -70,6 +87,28 @@ class FormatoResolucionService
         }
 
         return $texto;
+    }
+
+    private function reemplazarTextoDelParrafo(DOMXPath $xpath, DOMElement $parrafo, string $texto): void
+    {
+        $nodos = iterator_to_array($xpath->query('./w:r/w:t', $parrafo));
+        if ($nodos === []) {
+            return;
+        }
+
+        $restante = $texto;
+        $ultimo = count($nodos) - 1;
+        foreach ($nodos as $indice => $nodo) {
+            $longitud = mb_strlen($nodo->textContent);
+            $contenido = $indice === $ultimo
+                ? $restante
+                : mb_substr($restante, 0, $longitud);
+            $nodo->nodeValue = $contenido;
+            if ($contenido !== '') {
+                $nodo->setAttribute('xml:space', 'preserve');
+            }
+            $restante = mb_substr($restante, mb_strlen($contenido));
+        }
     }
 
     private function resaltar(DOMDocument $documento, DOMXPath $xpath, DOMElement $parrafo, string $frase): bool
