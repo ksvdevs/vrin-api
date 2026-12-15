@@ -206,6 +206,7 @@ class ExpedienteController extends Controller
                 'ciudad' => $cartaVrin->ciudad,
                 'asunto' => $cartaVrin->asunto,
                 'carta_calidad' => $cartaVrin->carta_calidad,
+                'fecha_carta_especialista_investigacion' => $cartaVrin->fecha_carta_especialista_investigacion?->format('Y-m-d'),
                 'registro_mp_calidad' => $cartaVrin->registro_mp_calidad,
                 'estado' => $cartaVrin->estado,
                 'emitida_por' => $cartaVrin->emisor?->nombre,

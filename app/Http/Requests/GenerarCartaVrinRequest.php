@@ -38,6 +38,7 @@ class GenerarCartaVrinRequest extends FormRequest
             'carta_docente_registro_fecha' => [Rule::requiredIf(fn (): bool => $this->requiereFechaRegistroDocente()), 'nullable', 'date'],
             'asunto' => ['nullable', 'string', 'max:255'],
             'carta_calidad' => [Rule::requiredIf(fn (): bool => $this->requiereToken('CARTA_CALIDAD')), 'nullable', 'string', 'max:160'],
+            'fecha_carta_especialista_investigacion' => ['required', 'date'],
             'registro_mp_calidad' => [Rule::requiredIf(fn (): bool => $this->requiereToken('REGISTRO_MESA_PARTES_CALIDAD')), 'nullable', 'string', 'max:80'],
             'fecha_aceptacion' => ['nullable', 'date'],
         ];
@@ -58,6 +59,7 @@ class GenerarCartaVrinRequest extends FormRequest
             'carta_docente_registro_fecha.date' => 'La fecha de registro de la carta docente no es válida.',
             'carta_docente_registro_fecha.required' => 'La fecha de registro de la carta docente es obligatoria para completar el año de esta plantilla.',
             'carta_calidad.required' => 'La carta de Calidad es obligatoria para esta plantilla.',
+            'fecha_carta_especialista_investigacion.required' => 'La fecha de la carta del especialista de investigación es obligatoria.',
             'registro_mp_calidad.required' => 'El registro de Calidad es obligatorio para esta plantilla.',
         ];
     }

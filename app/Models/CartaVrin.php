@@ -20,6 +20,7 @@ class CartaVrin extends Model
         'ciudad',
         'asunto',
         'carta_calidad',
+        'fecha_carta_especialista_investigacion',
         'registro_mp_calidad',
         'estado',
         'emitida_por',
@@ -29,6 +30,7 @@ class CartaVrin extends Model
     {
         return [
             'fecha' => 'date',
+            'fecha_carta_especialista_investigacion' => 'date',
         ];
     }
 

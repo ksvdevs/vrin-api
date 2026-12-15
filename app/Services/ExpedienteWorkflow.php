@@ -482,6 +482,7 @@ class ExpedienteWorkflow
             'ciudad' => $ciudad,
             'asunto' => $payload['asunto'] ?? null,
             'carta_calidad' => $payload['carta_calidad'] ?? null,
+            'fecha_carta_especialista_investigacion' => $payload['fecha_carta_especialista_investigacion'],
             'registro_mp_calidad' => $payload['registro_mp_calidad'] ?? null,
             'estado' => 'EMITIDA',
             'emitida_por' => $actor->id,
